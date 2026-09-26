@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:workmanager/workmanager.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../api_service.dart';
 import '../storage_service.dart';
@@ -45,14 +47,68 @@ class _HomeScreenState extends State<HomeScreen> {
   TimeOfDay _automationTime = const TimeOfDay(hour: 8, minute: 0);
   bool _notifySuccess = true;
   bool _notifyFailure = true;
-  bool _autoSync = true;
   int _projectionsCount = 4;
+  bool _hideWeekends = true; // Actif par défaut
+  DateTime? _vacationStart;
+  DateTime? _vacationEnd;
+  bool _compactMode = false;
   final ValueNotifier<String> _loadingTextNotifier = ValueNotifier("Démarrage d'AutoFlex...");
   int _currentIndex = 0;
+  late PageController _pageController;
+
+  bool _isVacation(DateTime date) {
+    if (_vacationStart == null || _vacationEnd == null) return false;
+    final d = DateTime(date.year, date.month, date.day);
+    final s = DateTime(_vacationStart!.year, _vacationStart!.month, _vacationStart!.day);
+    final e = DateTime(_vacationEnd!.year, _vacationEnd!.month, _vacationEnd!.day);
+    return d.compareTo(s) >= 0 && d.compareTo(e) <= 0;
+  }
+
+  void _showTopToast(String message, {bool isError = false, bool isSuccess = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars(); // Cancels previous to avoid infinite queue
+    
+    final screenHeight = MediaQuery.of(context).size.height;
+    // Calculate margin so it floats near the top (e.g. just below AppBar).
+    // SnackBar appears from the bottom, so we push it up.
+    // We assume a standard SnackBar height of around 50-60 pixels.
+    final bottomMargin = math.max(0.0, screenHeight - 140.0);
+
+    Color bgColor = Theme.of(context).colorScheme.primary;
+    IconData icon = Icons.info_outline;
+    
+    if (isError) {
+      bgColor = Colors.red.shade600;
+      icon = Icons.error_outline;
+    } else if (isSuccess) {
+      bgColor = Colors.green.shade600;
+      icon = Icons.check_circle_outline;
+    }
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(icon, color: Colors.white, size: 20),
+            const SizedBox(width: 12),
+            Expanded(child: Text(message, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+          ],
+        ),
+        backgroundColor: bgColor,
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.only(bottom: bottomMargin, left: 16, right: 16),
+        elevation: 6,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        duration: const Duration(seconds: 3),
+        dismissDirection: DismissDirection.up,
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(initialPage: _currentIndex);
     _checkAuthAndLoad();
   }
 
@@ -85,9 +141,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final autoTimeMap = await _storage.getAutomationTime();
     final notifSuccess = await _storage.getNotifySuccess();
     final notifFailure = await _storage.getNotifyFailure();
-    final autoSync = await _storage.getAutoSync();
     final projCount = await _storage.getProjectionsCount();
     final initialTab = await _storage.getInitialTab();
+    final hideWe = await _storage.getHideWeekends();
+    final vac = await _storage.getVacationDates();
+    final comp = await _storage.getCompactMode();
     
     if (mounted) {
       setState(() {
@@ -100,19 +158,29 @@ class _HomeScreenState extends State<HomeScreen> {
         _automationTime = TimeOfDay(hour: autoTimeMap['hour']!, minute: autoTimeMap['minute']!);
         _notifySuccess = notifSuccess;
         _notifyFailure = notifFailure;
-        _autoSync = autoSync;
         _projectionsCount = projCount;
+        _hideWeekends = hideWe;
+        _vacationStart = vac['start'] != null ? DateTime.tryParse(vac['start']!) : null;
+        _vacationEnd = vac['end'] != null ? DateTime.tryParse(vac['end']!) : null;
+        _compactMode = comp;
         if (_currentIndex == 0 && initialTab != 0) {
           _currentIndex = initialTab;
+          _pageController.dispose();
+          _pageController = PageController(initialPage: _currentIndex);
         }
       });
     }
 
-    if (_autoSync) {
+    // ── Sync cache: skip if last sync was less than 15 minutes ago ──────────
+    final lastSync = await _storage.getLastSyncTime();
+    final shouldSync = lastSync == null ||
+        DateTime.now().difference(lastSync).inMinutes >= 15;
+
+    if (shouldSync) {
       await _syncCalendar();
     } else {
-      // Préserver le charme du splash screen même si la synchro est désactivée
-      await Future.delayed(const Duration(milliseconds: 1200));
+      if (mounted) setState(() => _isLoading = false);
+      return;
     }
 
     if (mounted) {
@@ -141,20 +209,22 @@ class _HomeScreenState extends State<HomeScreen> {
           existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
           constraints: Constraints(networkType: NetworkType.connected),
         );
+
+        // Demander d'ignorer les optimisations de batterie (important pour Workmanager)
+        final isIgnored = await Permission.ignoreBatteryOptimizations.isGranted;
+        if (!isIgnored && mounted) {
+          await Permission.ignoreBatteryOptimizations.request();
+        }
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('✅ Automatisation activée'), backgroundColor: Colors.green),
-        );
+        _showTopToast('Automatisation activée', isSuccess: true);
       }
     } else {
       if (Platform.isAndroid) {
         Workmanager().cancelAll();
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('❌ Automatisation désactivée')),
-        );
+        _showTopToast('Automatisation désactivée');
       }
     }
   }
@@ -220,8 +290,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _currentIndex,
+      body: PageView(
+        controller: _pageController,
+        onPageChanged: (index) {
+          setState(() => _currentIndex = index);
+        },
         children: [
           _buildHomeTab(),
           _buildCalendarTab(),
@@ -229,16 +302,52 @@ class _HomeScreenState extends State<HomeScreen> {
           _buildSettingsTab(),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        type: BottomNavigationBarType.fixed,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'Accueil'),
-          BottomNavigationBarItem(icon: Icon(Icons.calendar_month_rounded), label: 'Calendrier'),
-          BottomNavigationBarItem(icon: Icon(Icons.auto_awesome), label: 'Automate'),
-          BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'Paramètres'),
-        ],
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          border: Border(top: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.1))),
+        ),
+        child: SafeArea(
+          child: SizedBox(
+            height: 60,
+            child: Row(
+              children: [
+                _buildNavItem(0, Icons.home_rounded, 'Accueil'),
+                _buildNavItem(1, Icons.calendar_month_rounded, 'Calendrier'),
+                _buildNavItem(2, Icons.auto_awesome, 'Automate'),
+                _buildNavItem(3, Icons.settings_rounded, 'Paramètres'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem(int index, IconData icon, String label) {
+    final isSelected = _currentIndex == index;
+    final color = isSelected ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    
+    return Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () {
+            _pageController.animateToPage(
+              index,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeInOut,
+            );
+          },
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: color),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -255,6 +364,28 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_vacationStart != null && _vacationEnd != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.orange),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.beach_access, color: Colors.orange),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Mode Congés activé du ${_vacationStart!.day}/${_vacationStart!.month} au ${_vacationEnd!.day}/${_vacationEnd!.month}. L\'automatisation est en pause sur ces dates.',
+                              style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   // ── Current workspace card ───────────────────────────────────
                   Card(
                     clipBehavior: Clip.antiAlias,
@@ -296,7 +427,71 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
+                  
+                  if (_workspaceName != null) ...[
+                    // ── 📊 Stats & Quick Actions ──────────────────────────────────
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Card(
+                            elevation: 0,
+                            color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.3),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    '${_bookedDates.where((d) => d.startsWith(DateTime.now().toIso8601String().substring(0, 7))).length}',
+                                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Text('réservés ce mois', style: TextStyle(fontSize: 10), textAlign: TextAlign.center),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Builder(
+                            builder: (context) {
+                              final today = DateTime.now();
+                              final tomorrow = today.add(const Duration(days: 1));
+                              final todayIsWeekend = today.weekday == DateTime.saturday || today.weekday == DateTime.sunday;
+                              final tomorrowIsWeekend = tomorrow.weekday == DateTime.saturday || tomorrow.weekday == DateTime.sunday;
+
+                              final todayIsVacation = _isVacation(today);
+                              final tomorrowIsVacation = _isVacation(tomorrow);
+
+                              final disableToday = todayIsVacation || (_hideWeekends && todayIsWeekend);
+                              final disableTomorrow = tomorrowIsVacation || (_hideWeekends && tomorrowIsWeekend);
+
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
+                                    icon: Icon(todayIsVacation ? Icons.beach_access : (disableToday ? Icons.weekend : Icons.flash_on), size: 16),
+                                    label: Text(todayIsVacation ? 'En Congés' : (disableToday ? 'Aujourd\'hui (Week-end)' : 'Aujourd\'hui'), style: const TextStyle(fontSize: 11)),
+                                    onPressed: disableToday ? null : () => _quickBook(0),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12)),
+                                    icon: Icon(tomorrowIsVacation ? Icons.beach_access : (disableTomorrow ? Icons.weekend : Icons.flash_on), size: 16),
+                                    label: Text(tomorrowIsVacation ? 'En Congés' : (disableTomorrow ? 'Demain (Week-end)' : 'Demain'), style: const TextStyle(fontSize: 11)),
+                                    onPressed: disableTomorrow ? null : () => _quickBook(1),
+                                  ),
+                                ],
+                              );
+                            }
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                  ],
 
                   // ── Prochaines réservations ──────────────────────────────────
                   if (_workspaceName != null) ...[
@@ -355,6 +550,84 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // ── Mode Congés ──────────────────────────────────────────────
+                  Card(
+                    color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange.withValues(alpha: 0.1) : null,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: (_vacationStart != null && _vacationEnd != null) ? const BorderSide(color: Colors.orange) : BorderSide.none,
+                    ),
+                    child: ListTile(
+                      title: const Text('Mode Congés / Pause', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        (_vacationStart != null && _vacationEnd != null)
+                          ? 'Du ${_vacationStart!.day}/${_vacationStart!.month} au ${_vacationEnd!.day}/${_vacationEnd!.month}'
+                          : 'Suspendre temporairement l\'automatisation',
+                        style: TextStyle(fontSize: 12, color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange : null),
+                      ),
+                      leading: Icon(Icons.beach_access, color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange : Colors.grey),
+                      trailing: (_vacationStart != null && _vacationEnd != null)
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, color: Colors.orange),
+                            tooltip: 'Annuler les congés',
+                            onPressed: () {
+                              setState(() {
+                                _vacationStart = null;
+                                _vacationEnd = null;
+                              });
+                              _storage.saveVacationDates(null, null);
+                            },
+                          )
+                        : const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
+                      onTap: () async {
+                        final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+                        
+                        DateTime? safeStart = _vacationStart;
+                        DateTime? safeEnd = _vacationEnd;
+                        
+                        if (safeStart != null && safeStart.isBefore(today)) {
+                          safeStart = today;
+                        }
+                        if (safeEnd != null && safeEnd.isBefore(today)) {
+                          safeStart = null;
+                          safeEnd = null;
+                        }
+
+                        final picked = await showDateRangePicker(
+                          context: context,
+                          firstDate: today,
+                          lastDate: today.add(const Duration(days: 365)),
+                          initialDateRange: (safeStart != null && safeEnd != null)
+                              ? DateTimeRange(start: safeStart, end: safeEnd)
+                              : null,
+                          saveText: 'VALIDER',
+                          builder: (context, child) {
+                            return Theme(
+                              data: Theme.of(context).copyWith(
+                                colorScheme: Theme.of(context).colorScheme.copyWith(
+                                  primary: Colors.orange,
+                                  onPrimary: Colors.white,
+                                ),
+                              ),
+                              child: child!,
+                            );
+                          },
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _vacationStart = picked.start;
+                            _vacationEnd = picked.end;
+                          });
+                          _storage.saveVacationDates(
+                            picked.start.toIso8601String(),
+                            picked.end.toIso8601String(),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  
                   // ── Toggle Automatisation ────────────────────────────────────
                   Card(
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -454,6 +727,7 @@ class _HomeScreenState extends State<HomeScreen> {
       bool isBooked = _bookedDates.contains(dateStr);
       bool isRequested = _requestedDates.contains(dateStr);
       bool isRecurring = _automationEnabled && _selectedDays.contains(date.weekday);
+      if (_isVacation(date)) isRecurring = false;
 
       if (isRequested) {
         upcoming.add({"date": date, "source": "Calendrier", "isBooked": isBooked});
@@ -492,6 +766,8 @@ class _HomeScreenState extends State<HomeScreen> {
             side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
           ),
           child: ListTile(
+            visualDensity: _compactMode ? VisualDensity.compact : null,
+            contentPadding: _compactMode ? const EdgeInsets.symmetric(horizontal: 8, vertical: 0) : null,
             leading: Icon(
               isBooked ? Icons.check_circle : Icons.pending,
               color: isBooked ? Colors.green : Colors.blue,
@@ -499,7 +775,7 @@ class _HomeScreenState extends State<HomeScreen> {
             title: Text('$weekDayName ${date.day}/${date.month}'),
             subtitle: Text(
               isBooked ? 'Déjà réservé' : 'Sera réservé (Automatique)',
-              style: TextStyle(color: isBooked ? Colors.green : Colors.blue, fontSize: 12),
+              style: TextStyle(color: isBooked ? Colors.green : Colors.blue, fontSize: _compactMode ? 10 : 12),
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -539,82 +815,86 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Mon Calendrier', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              IconButton(
-                icon: const Icon(Icons.sync),
-                tooltip: 'Synchroniser avec AutoFlex',
-                onPressed: _syncCalendar,
-              ),
-            ],
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Mon Calendrier', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                IconButton(
+                  icon: const Icon(Icons.sync),
+                  tooltip: 'Synchroniser avec AutoFlex',
+                  onPressed: _syncCalendar,
+                ),
+              ],
+            ),
           ),
-        ),
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            AbsorbPointer(
-              absorbing: _isCalendarBusy,
-              child: Opacity(
-                opacity: _isCalendarBusy ? 0.5 : 1.0,
-                child: TableCalendar(
-                  firstDay: DateTime.now().subtract(const Duration(days: 365)),
-                  lastDay: DateTime.now().add(const Duration(days: 365)),
-                  focusedDay: _focusedDay,
-                  startingDayOfWeek: StartingDayOfWeek.monday,
-                  headerStyle: const HeaderStyle(
-                    formatButtonVisible: false,
-                    titleCentered: true,
-                  ),
-                  calendarStyle: CalendarStyle(
-                    todayDecoration: BoxDecoration(
-                      color: Colors.lightBlue.withValues(alpha: 0.3),
-                      shape: BoxShape.circle,
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              AbsorbPointer(
+                absorbing: _isCalendarBusy,
+                child: Opacity(
+                  opacity: _isCalendarBusy ? 0.5 : 1.0,
+                  child: TableCalendar(
+                    firstDay: DateTime.now().subtract(const Duration(days: 365)),
+                    lastDay: DateTime.now().add(const Duration(days: 365)),
+                    focusedDay: _focusedDay,
+                    startingDayOfWeek: StartingDayOfWeek.monday,
+                    rowHeight: _compactMode ? 42.0 : 52.0,
+                    daysOfWeekHeight: _compactMode ? 20.0 : 24.0,
+                    headerStyle: const HeaderStyle(
+                      formatButtonVisible: false,
+                      titleCentered: true,
                     ),
-                  ),
-                  onPageChanged: (focusedDay) {
-                    _focusedDay = focusedDay;
-                  },
-                  onDaySelected: (selectedDay, focusedDay) {
-                    _handleDateTap(selectedDay);
-                  },
-                  calendarBuilders: CalendarBuilders(
-                    defaultBuilder: (context, day, focusedDay) => _buildDayCell(day),
-                    todayBuilder: (context, day, focusedDay) => _buildDayCell(day, isToday: true),
-                    outsideBuilder: (context, day, focusedDay) => _buildDayCell(day, isOutside: true),
+                    calendarStyle: CalendarStyle(
+                      todayDecoration: BoxDecoration(
+                        color: Colors.lightBlue.withValues(alpha: 0.3),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    onPageChanged: (focusedDay) {
+                      _focusedDay = focusedDay;
+                    },
+                    onDaySelected: (selectedDay, focusedDay) {
+                      _handleDateTap(selectedDay);
+                    },
+                    calendarBuilders: CalendarBuilders(
+                      defaultBuilder: (context, day, focusedDay) => _buildDayCell(day),
+                      todayBuilder: (context, day, focusedDay) => _buildDayCell(day, isToday: true),
+                      outsideBuilder: (context, day, focusedDay) => _buildDayCell(day, isOutside: true),
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (_isCalendarBusy)
-              const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 16),
-                  Text('Synchronisation...', style: TextStyle(fontWeight: FontWeight.bold)),
-                ],
-              ),
-          ],
-        ),
-        const Spacer(),
-        Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _buildLegend(Colors.green, 'Réservé'),
-              _buildLegend(Colors.blue, 'En attente'),
-              _buildLegend(Colors.red.withValues(alpha: 0.8), 'Bloqué'),
+              if (_isCalendarBusy)
+                const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Synchronisation...', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ],
+                ),
             ],
           ),
-        )
-      ],
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                _buildLegend(Colors.green, 'Réservé'),
+                _buildLegend(Colors.blue, 'En attente'),
+                _buildLegend(Colors.red.withValues(alpha: 0.8), 'Bloqué'),
+              ],
+            ),
+          )
+        ],
+      ),
     );
   }
 
@@ -694,9 +974,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(source == 'Calendrier' ? 'Réservation supprimée' : 'Jour bloqué ($dateStr)')),
-        );
+        _showTopToast(source == 'Calendrier' ? 'Réservation supprimée' : 'Jour bloqué ($dateStr)');
       }
     } finally {
       if (mounted) setState(() => _isCalendarBusy = false);
@@ -715,10 +993,16 @@ class _HomeScreenState extends State<HomeScreen> {
       int addedCount = 0;
       for (int i = 1; i <= 13; i++) {
         final targetDate = now.add(Duration(days: i));
+        final isWeekend = targetDate.weekday == DateTime.saturday || targetDate.weekday == DateTime.sunday;
+        
+        if (_hideWeekends && isWeekend) continue;
+        if (_isVacation(targetDate)) continue;
+
         final dateStr = targetDate.toIso8601String().split('T').first;
 
         if (_ignoredDates.contains(dateStr) || _bookedDates.contains(dateStr)) continue;
 
+        // If not ignored/booked and it's either already requested or a valid automation day
         if (_requestedDates.contains(dateStr) || _selectedDays.contains(targetDate.weekday)) {
           final success = await _api.reserveWorkspace(dateStr, token, workspaceId);
           if (success) {
@@ -734,13 +1018,11 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(addedCount > 0 
-              ? '✅ $addedCount réservation(s) ajoutée(s) !' 
-              : '✅ Le planning est déjà à jour (aucune nouvelle place réservable)'),
-            backgroundColor: addedCount > 0 ? Colors.green : Colors.blue,
-          ),
+        _showTopToast(
+          addedCount > 0 
+            ? '$addedCount réservation(s) ajoutée(s) !' 
+            : 'Le planning est déjà à jour (aucune nouvelle place réservable)',
+          isSuccess: addedCount > 0
         );
       }
     } finally {
@@ -767,7 +1049,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (_isLoading) _loadingTextNotifier.value = "Vérification de la configuration du bureau...";
       
-      // We check requested dates + the next 13 days
+      // We check requested dates + the next horizon days (including weekends, so they can be displayed if booked externally)
       Set<String> datesToCheck = Set.from(_requestedDates);
       final now = DateTime.now();
       for (int i = 0; i <= 13; i++) {
@@ -777,28 +1059,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (_isLoading) _loadingTextNotifier.value = "Récupération de vos réservations...";
 
+      // 🚀 Fire all requests in parallel instead of sequentially
+      final futures = datesToCheck.map((dateStr) async {
+        final isReserved = await _api.isAlreadyReserved(dateStr, accessToken, floorId, workspaceId);
+        return MapEntry(dateStr, isReserved);
+      });
+
+      if (_isLoading) _loadingTextNotifier.value = "Analyse des disponibilités du calendrier...";
+
+      final results = await Future.wait(futures);
+
       Set<String> newBookedDates = {};
       Set<String> newRequestedDates = Set.from(_requestedDates);
       Set<String> newIgnoredDates = Set.from(_ignoredDates);
 
-      int count = 0;
-      for (final dateStr in datesToCheck) {
-        if (_isLoading && count == (datesToCheck.length ~/ 2)) {
-           _loadingTextNotifier.value = "Analyse des disponibilités du calendrier...";
-        }
-        final isReserved = await _api.isAlreadyReserved(dateStr, accessToken, floorId, workspaceId);
-        
+      for (final entry in results) {
+        final dateStr = entry.key;
+        final isReserved = entry.value;
+
         if (isReserved) {
           newBookedDates.add(dateStr);
           newRequestedDates.add(dateStr);
-          newIgnoredDates.remove(dateStr); // If it's booked, override ignore
+          newIgnoredDates.remove(dateStr);
         } else {
           if (_bookedDates.contains(dateStr)) {
-            // It was booked locally but not on server -> user cancelled it externally
             newRequestedDates.remove(dateStr);
           }
         }
-        count++;
       }
 
       if (_isLoading) {
@@ -816,11 +1103,55 @@ class _HomeScreenState extends State<HomeScreen> {
         _storage.saveBookedDates(_bookedDates.toList());
         _storage.saveRequestedDates(_requestedDates.toList());
         _storage.saveIgnoredDates(_ignoredDates.toList());
+        _storage.saveLastSyncTime(); // Cache TTL
       }
     } finally {
       if (mounted) setState(() => _isCalendarBusy = false);
     }
   }
+
+  Future<void> _quickBook(int daysOffset) async {
+    if (_isCalendarBusy) return;
+    
+    final targetDate = DateTime.now().add(Duration(days: daysOffset));
+    if (_hideWeekends && (targetDate.weekday == DateTime.saturday || targetDate.weekday == DateTime.sunday)) {
+      _showTopToast('Réservation le week-end désactivée.');
+      return;
+    }
+
+    final dateStr = targetDate.toIso8601String().split('T').first;
+    if (_bookedDates.contains(dateStr)) {
+      _showTopToast('Déjà réservé !');
+      return;
+    }
+
+    final workspaceId = await _storage.getWorkspaceId();
+    if (workspaceId == null) return;
+
+    setState(() => _isCalendarBusy = true);
+    try {
+      final token = await _api.refreshMyToken();
+      if (token == null) return;
+      
+      final success = await _api.reserveWorkspace(dateStr, token, workspaceId);
+      if (success) {
+        setState(() {
+          _bookedDates.add(dateStr);
+          _requestedDates.add(dateStr);
+          _ignoredDates.remove(dateStr);
+        });
+        _storage.saveBookedDates(_bookedDates.toList());
+        _storage.saveRequestedDates(_requestedDates.toList());
+        _storage.saveIgnoredDates(_ignoredDates.toList());
+        _showTopToast('Bureau réservé pour ${daysOffset == 0 ? "aujourd'hui" : "demain"} !', isSuccess: true);
+      } else {
+        _showTopToast('Échec de la réservation.', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isCalendarBusy = false);
+    }
+  }
+
 
   Future<void> _handleDateTap(DateTime selectedDay) async {
     if (_isCalendarBusy) return;
@@ -829,9 +1160,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final day = DateTime(selectedDay.year, selectedDay.month, selectedDay.day);
     
     if (day.isBefore(today)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Impossible de modifier le passé.')),
-      );
+      _showTopToast('Impossible de modifier le passé.');
       return;
     }
 
@@ -842,6 +1171,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final differenceInDays = day.difference(today).inDays;
     final isBookableNow = differenceInDays <= 13;
+
+    final isWeekendAndHidden = _hideWeekends && (day.weekday == DateTime.saturday || day.weekday == DateTime.sunday);
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -856,27 +1187,33 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text('Gestion du $dateStr', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               ),
               if (!isBooked && !isRequested)
-                ListTile(
-                  leading: Icon(
-                    isBookableNow ? Icons.check_circle_outline : Icons.pending_actions,
-                    color: isBookableNow ? Colors.green : Colors.blue
+                if (isWeekendAndHidden)
+                  const ListTile(
+                    leading: Icon(Icons.weekend, color: Colors.grey),
+                    title: Text('Les nouvelles réservations le week-end sont désactivées dans vos paramètres.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                  )
+                else
+                  ListTile(
+                    leading: Icon(
+                      isBookableNow ? Icons.check_circle_outline : Icons.pending_actions,
+                      color: isBookableNow ? Colors.green : Colors.blue
+                    ),
+                    title: Text(isBookableNow ? 'Réserver ce jour' : 'Programmer (En attente)'),
+                    onTap: () => Navigator.pop(context, 'reserve'),
                   ),
-                  title: Text(isBookableNow ? 'Réserver ce jour' : 'Programmer (En attente)'),
-                  onTap: () => Navigator.pop(context, 'reserve'),
-                ),
               if (isBooked || isRequested)
                 ListTile(
                   leading: const Icon(Icons.cancel_outlined, color: Colors.red),
                   title: Text(isBooked ? 'Libérer la place' : 'Annuler la demande'),
                   onTap: () => Navigator.pop(context, 'cancel'),
                 ),
-              if (!isIgnored)
+              if (!isIgnored && !isWeekendAndHidden)
                 ListTile(
                   leading: const Icon(Icons.block, color: Colors.redAccent),
                   title: const Text('Bloquer (Ignorer l\'automatisation)'),
                   onTap: () => Navigator.pop(context, 'block'),
                 ),
-              if (isIgnored)
+              if (isIgnored && !isWeekendAndHidden)
                 ListTile(
                   leading: const Icon(Icons.lock_open, color: Colors.green),
                   title: const Text('Débloquer ce jour'),
@@ -943,6 +1280,32 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Widget _buildStyledDropdown<T>({
+    required T value,
+    required void Function(T?) onChanged,
+    required List<DropdownMenuItem<T>> items,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          icon: const Icon(Icons.arrow_drop_down_rounded, size: 24),
+          focusColor: Colors.transparent,
+          dropdownColor: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          onChanged: onChanged,
+          items: items,
+        ),
+      ),
+    );
+  }
+
   Widget _buildSettingsTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -960,27 +1323,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ValueListenableBuilder<ThemeMode>(
                 valueListenable: themeNotifier,
                 builder: (context, currentMode, _) {
-                  int modeIndex = 0;
-                  if (currentMode == ThemeMode.light) modeIndex = 1;
-                  if (currentMode == ThemeMode.dark) modeIndex = 2;
-                  
-                  return ListTile(
-                    title: const Text('Thème de l\'application'),
-                    leading: const Icon(Icons.brightness_6_rounded),
-                    trailing: DropdownButton<int>(
-                      value: modeIndex,
-                      onChanged: (val) {
-                        if (val != null) {
-                          themeNotifier.value = val == 1 ? ThemeMode.light : (val == 2 ? ThemeMode.dark : ThemeMode.system);
-                          _storage.saveThemeModeIndex(val);
-                        }
-                      },
-                      items: const [
-                        DropdownMenuItem(value: 0, child: Text('Système (par défaut)')),
-                        DropdownMenuItem(value: 1, child: Text('Clair')),
-                        DropdownMenuItem(value: 2, child: Text('Sombre')),
-                      ],
-                    ),
+                  final isDark = currentMode == ThemeMode.dark || 
+                      (currentMode == ThemeMode.system && MediaQuery.of(context).platformBrightness == Brightness.dark);
+                  return SwitchListTile(
+                    title: const Text('Mode sombre'),
+                    secondary: Icon(isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded),
+                    value: isDark,
+                    onChanged: (val) {
+                      themeNotifier.value = val ? ThemeMode.dark : ThemeMode.light;
+                      _storage.saveThemeModeIndex(val ? 2 : 1);
+                    },
                   );
                 },
               ),
@@ -992,7 +1344,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     title: const Text('Page de démarrage'),
                     subtitle: const Text('Onglet affiché à l\'ouverture', style: TextStyle(fontSize: 12)),
                     leading: const Icon(Icons.home_rounded),
-                    trailing: DropdownButton<int>(
+                    trailing: _buildStyledDropdown<int>(
                       value: snapshot.data ?? 0,
                       onChanged: (val) {
                         if (val != null) {
@@ -1013,7 +1365,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ListTile(
                 title: const Text('Couleur du thème'),
                 leading: const Icon(Icons.color_lens_rounded),
-                trailing: DropdownButton<int>(
+                trailing: _buildStyledDropdown<int>(
                   value: themeColorNotifier.value,
                   onChanged: (val) {
                     if (val != null) {
@@ -1031,22 +1383,35 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const Divider(height: 1),
-              SwitchListTile(
-                title: const Text('Synchronisation au démarrage'),
-                subtitle: const Text('Mettre à jour le calendrier à l\'ouverture de l\'app. Cela permet d\'afficher des données fiables.', style: TextStyle(fontSize: 12)),
-                secondary: const Icon(Icons.sync),
-                value: _autoSync,
-                onChanged: (val) {
-                  setState(() => _autoSync = val);
-                  _storage.saveAutoSync(val);
+              ValueListenableBuilder<int>(
+                valueListenable: fontNotifier,
+                builder: (context, currentFont, _) {
+                  return ListTile(
+                    title: const Text('Police d\'écriture'),
+                    leading: const Icon(Icons.font_download_rounded),
+                    trailing: _buildStyledDropdown<int>(
+                      value: currentFont,
+                      onChanged: (val) {
+                        if (val != null) {
+                          fontNotifier.value = val;
+                          _storage.saveFontFamilyIndex(val);
+                        }
+                      },
+                      items: const [
+                        DropdownMenuItem(value: 0, child: Text('Classique')),
+                        DropdownMenuItem(value: 1, child: Text('Moderne (Poppins)')),
+                        DropdownMenuItem(value: 2, child: Text('Code (Fira)')),
+                      ],
+                    ),
+                  );
                 },
               ),
-              const Divider(height: 1),
+
               ListTile(
                 title: const Text('Prévisions à afficher'),
                 subtitle: const Text('Nombre de réservations futures dans l\'accueil', style: TextStyle(fontSize: 12)),
                 leading: const Icon(Icons.format_list_numbered),
-                trailing: DropdownButton<int>(
+                trailing: _buildStyledDropdown<int>(
                   value: _projectionsCount,
                   onChanged: (val) {
                     if (val != null) {
@@ -1061,6 +1426,41 @@ class _HomeScreenState extends State<HomeScreen> {
                     DropdownMenuItem(value: 13, child: Text('13 jours (Max)')),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Text('Calendrier', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.lightBlue)),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+          ),
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('Désactiver le week-end'),
+                subtitle: const Text('Grise le samedi et dimanche, et empêche toute réservation (auto ou manuelle)', style: TextStyle(fontSize: 12)),
+                secondary: const Icon(Icons.weekend_rounded),
+                value: _hideWeekends,
+                onChanged: (val) {
+                  setState(() => _hideWeekends = val);
+                  _storage.saveHideWeekends(val);
+                },
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Affichage compact'),
+                subtitle: const Text('Réduit les marges pour voir plus d\'informations', style: TextStyle(fontSize: 12)),
+                secondary: const Icon(Icons.view_compact_rounded),
+                value: _compactMode,
+                onChanged: (val) {
+                  setState(() => _compactMode = val);
+                  _storage.saveCompactMode(val);
+                },
               ),
             ],
           ),

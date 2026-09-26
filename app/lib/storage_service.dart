@@ -217,6 +217,74 @@ class StorageService {
     return prefs.getInt('theme_mode') ?? 0; // 0: system, 1: light, 2: dark
   }
 
+
+
+  // ── Hide weekends in calendar ─────────────────────────────────────────────
+
+  Future<void> saveHideWeekends(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('hide_weekends', val);
+  }
+
+  Future<bool> getHideWeekends() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('hide_weekends') ?? true; // Actif par défaut
+  }
+
+  // ── Last sync timestamp (cache TTL) ──────────────────────────────────────
+
+  Future<void> saveLastSyncTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('last_sync_time', DateTime.now().millisecondsSinceEpoch);
+  }
+
+  Future<DateTime?> getLastSyncTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ms = prefs.getInt('last_sync_time');
+    return ms != null ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
+  }
+  // ── New Customizations ───────────────────────────────────────────────────
+
+  Future<void> saveVacationDates(String? startStr, String? endStr) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (startStr != null && endStr != null) {
+      await prefs.setString('vacation_start', startStr);
+      await prefs.setString('vacation_end', endStr);
+    } else {
+      await prefs.remove('vacation_start');
+      await prefs.remove('vacation_end');
+    }
+  }
+
+  Future<Map<String, String?>> getVacationDates() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'start': prefs.getString('vacation_start'),
+      'end': prefs.getString('vacation_end'),
+    };
+  }
+
+  Future<void> saveCompactMode(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('compact_mode', val);
+  }
+
+  Future<bool> getCompactMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('compact_mode') ?? false;
+  }
+
+  Future<void> saveFontFamilyIndex(int val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('font_family_index', val);
+  }
+
+  Future<int> getFontFamilyIndex() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt('font_family_index') ?? 0;
+  }
+
+
   // ── Clear all (logout) ────────────────────────────────────────────────────
 
   Future<void> clearAll() async {

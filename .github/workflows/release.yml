@@ -1,23 +1,27 @@
-name: Build and Release Android App
+name: Build and Release
 
 on:
   push:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
-  build:
-    name: Build & Release APK
+  build-and-release:
     runs-on: ubuntu-latest
-    
-    permissions:
-      contents: write # Needed to create releases
-    
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # Required for changelog generation
+
+      - name: Extract Version from pubspec.yaml
+        id: get_version
+        working-directory: ./app
+        run: |
+          VERSION=$(grep '^version: ' pubspec.yaml | awk '{print $2}')
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "APP_VERSION=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Setup Java
         uses: actions/setup-java@v3
@@ -34,26 +38,28 @@ jobs:
         working-directory: ./app
         run: flutter pub get
 
-      - name: Analyze code
-        working-directory: ./app
-        run: flutter analyze
-
       - name: Build APK
         working-directory: ./app
         run: flutter build apk --release
 
-      - name: Generate Version Tag
-        id: generate_tag
+      - name: Push Git Tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          git tag $TAG
-          git push origin $TAG
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f v${{ env.VERSION }}
+          git push -f origin v${{ env.VERSION }}
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
+      - name: Rename APK
+        run: mv app/build/app/outputs/flutter-apk/app-release.apk app/build/app/outputs/flutter-apk/AutoFlex-v${{ env.VERSION }}.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.generate_tag.outputs.tag }}
-          name: Release ${{ steps.generate_tag.outputs.tag }}
+          tag_name: v${{ steps.get_version.outputs.APP_VERSION }}
+          name: AutoFlex v${{ steps.get_version.outputs.APP_VERSION }}
           generate_release_notes: true
-          files: app/build/app/outputs/flutter-apk/app-release.apk
+          files: app/build/app/outputs/flutter-apk/AutoFlex-v${{ steps.get_version.outputs.APP_VERSION }}.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

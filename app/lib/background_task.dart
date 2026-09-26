@@ -26,6 +26,14 @@ void callbackDispatcher() {
       return Future.value(true);
     }
 
+    final vacationData = await storage.getVacationDates();
+    DateTime? vStart;
+    DateTime? vEnd;
+    if (vacationData['start'] != null && vacationData['end'] != null) {
+      vStart = DateTime.parse(vacationData['start']!);
+      vEnd = DateTime.parse(vacationData['end']!);
+    }
+
     final token = await api.refreshMyToken();
     if (token == null) {
       debugPrint("⚠️ Missing or invalid refresh token, aborting task.");
@@ -35,9 +43,25 @@ void callbackDispatcher() {
     final now = DateTime.now();
     final formatter = DateFormat('yyyy-MM-dd');
 
-    // Check next 13 days
+    final hideWeekends = await storage.getHideWeekends();
+    
+    // Check next 13 days (max horizon for espace de travail)
     for (int i = 1; i <= 13; i++) {
       final targetDate = now.add(Duration(days: i));
+      final isWeekend = targetDate.weekday == DateTime.saturday || targetDate.weekday == DateTime.sunday;
+      
+      if (hideWeekends && isWeekend) continue;
+      
+      if (vStart != null && vEnd != null) {
+        final d = DateTime(targetDate.year, targetDate.month, targetDate.day);
+        final start = DateTime(vStart.year, vStart.month, vStart.day);
+        final end = DateTime(vEnd.year, vEnd.month, vEnd.day);
+        if (d.compareTo(start) >= 0 && d.compareTo(end) <= 0) {
+          debugPrint("🌴 Vacation mode is ON for ${targetDate.toString().split(' ').first}, skipping automation.");
+          continue;
+        }
+      }
+
       final dateStr = formatter.format(targetDate);
 
       if (ignoredDates.contains(dateStr)) {
