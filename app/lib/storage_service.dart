@@ -58,7 +58,46 @@ class StorageService {
     return prefs.getString('workspace_name');
   }
 
-  // ── Days (1 = Monday … 5 = Friday in Dart weekday) ───────────────────────
+  Future<void> resetWorkspace() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('floor_id');
+    await prefs.remove('workspace_id');
+    await prefs.remove('workspace_name');
+  }
+
+  // ── Calendar Dates ────────────────────────────────────────────────────────
+  
+  Future<void> saveRequestedDates(List<String> dates) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('requested_dates', dates);
+  }
+
+  Future<List<String>> getRequestedDates() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList('requested_dates') ?? [];
+  }
+
+  Future<void> saveBookedDates(List<String> dates) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('booked_dates', dates);
+  }
+
+  Future<List<String>> getBookedDates() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList('booked_dates') ?? [];
+  }
+
+  Future<void> saveIgnoredDates(List<String> dates) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('ignored_dates', dates);
+  }
+
+  Future<List<String>> getIgnoredDates() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList('ignored_dates') ?? [];
+  }
+
+  // ── Days (recurring) ──────────────────────────────────────────────────────
 
   Future<void> saveDays(List<int> days) async {
     final prefs = await SharedPreferences.getInstance();
@@ -70,6 +109,112 @@ class StorageService {
     final days = prefs.getStringList('selected_days');
     // Default to Tue (2) and Thu (4) — matching the original Python script
     return days?.map(int.parse).toList() ?? [2, 4];
+  }
+
+  Future<void> saveAutomationEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('automation_enabled', enabled);
+  }
+
+  Future<bool> getAutomationEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('automation_enabled') ?? false;
+  }
+
+  // ── Settings ─────────────────────────────────────────────────────────────
+  
+  Future<bool?> getDarkMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('dark_mode');
+  }
+
+  Future<void> saveDarkMode(bool isDark) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('dark_mode', isDark);
+  }
+
+  Future<void> saveAutomationTime(int hour, int minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('auto_time_hour', hour);
+    await prefs.setInt('auto_time_minute', minute);
+  }
+
+  Future<Map<String, int>> getAutomationTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'hour': prefs.getInt('auto_time_hour') ?? 8,
+      'minute': prefs.getInt('auto_time_minute') ?? 0,
+    };
+  }
+
+  Future<void> saveNotifySuccess(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('notify_success', val);
+  }
+  
+  Future<bool> getNotifySuccess() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('notify_success') ?? true;
+  }
+  
+  Future<void> saveNotifyFailure(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('notify_failure', val);
+  }
+  
+  Future<bool> getNotifyFailure() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('notify_failure') ?? true;
+  }
+
+  Future<void> saveThemeColorIndex(int index) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('theme_color_index', index);
+  }
+
+  Future<int> getThemeColorIndex() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt('theme_color_index') ?? 0;
+  }
+
+  Future<void> saveAutoSync(bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('auto_sync', val);
+  }
+
+  Future<bool> getAutoSync() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('auto_sync') ?? true;
+  }
+
+  Future<void> saveProjectionsCount(int val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('projections_count', val);
+  }
+
+  Future<int> getProjectionsCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt('projections_count') ?? 4;
+  }
+
+  Future<void> saveInitialTab(int val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('initial_tab', val);
+  }
+
+  Future<int> getInitialTab() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt('initial_tab') ?? 0;
+  }
+
+  Future<void> saveThemeModeIndex(int val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('theme_mode', val);
+  }
+
+  Future<int> getThemeModeIndex() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt('theme_mode') ?? 0; // 0: system, 1: light, 2: dark
   }
 
   // ── Clear all (logout) ────────────────────────────────────────────────────

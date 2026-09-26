@@ -97,7 +97,7 @@ class FlexApiService {
   /// Fetch workspaces on a given floor.
   Future<List<Map<String, dynamic>>> getWorkspaces(String token, String floorId) async {
     final response = await http.get(
-      Uri.parse("$_apiBase/floors/$floorId/workspaces?length=100&offset=0"),
+      Uri.parse("$_apiBase/floors/$floorId/workspaces/all?length=100&offset=0"),
       headers: _authHeaders(token)..addAll({"roomz-source-type": "MyRoomzWeb"}),
     );
     if (response.statusCode == 200) {
@@ -136,7 +136,7 @@ class FlexApiService {
     return false;
   }
 
-  Future<void> reserveWorkspace(
+  Future<bool> reserveWorkspace(
       String date, String token, String workspaceId) async {
     final response = await http.post(
       Uri.parse("$_apiBase/bookings"),
@@ -151,12 +151,45 @@ class FlexApiService {
         "timeSlot": "FullDay",
       }),
     );
-    if (response.statusCode == 200) {
+    if (response.statusCode == 200 || response.statusCode == 201) {
       debugPrint("✅ Booked $date");
+      return true;
     } else if (response.statusCode == 409) {
       debugPrint("⚠️ Already booked $date");
+      return true; // Consider it successfully booked since it's reserved
     } else {
       debugPrint("❌ reserveWorkspace ${response.statusCode} $date: ${response.body}");
+      return false; // Out of range or error
+    }
+  }
+
+  /// TODO: Needs the exact booking API endpoint to fetch user's bookings.
+  Future<List<String>> getMyReservations(String token) async {
+    // We need the URL (e.g. GET /users/me/bookings)
+    // For now, return empty list.
+    return [];
+  }
+
+  Future<bool> cancelReservation(
+      String date, String token, String workspaceId) async {
+    final response = await http.delete(
+      Uri.parse("$_apiBase/bookings"),
+      headers: {
+        ..._authHeaders(token),
+        "roomz-source-type": "MyRoomzWeb",
+      },
+      body: jsonEncode({
+        "workspaceId": workspaceId,
+        "localDate": date,
+        "timeSlot": "FullDay",
+      }),
+    );
+    if (response.statusCode == 200 || response.statusCode == 204) {
+      debugPrint("✅ Cancelled $date");
+      return true;
+    } else {
+      debugPrint("❌ cancelReservation ${response.statusCode} $date: ${response.body}");
+      return false;
     }
   }
 

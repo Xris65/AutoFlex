@@ -17,7 +17,6 @@ class _SetupScreenState extends State<SetupScreen> {
 
   List<Map<String, dynamic>> _sites = [];
   List<Map<String, dynamic>> _floors = [];
-  List<Map<String, dynamic>> _workspaces = [];
 
   Map<String, dynamic>? _selectedSite;
   Map<String, dynamic>? _selectedFloor;
@@ -31,31 +30,116 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSites();
+    _loadInitialData();
   }
 
-  Future<void> _loadSites() async {
+  Future<void> _loadInitialData() async {
     setState(() => _loadingSites = true);
-    final sites = await _api.getSites(widget.accessToken);
-    if (mounted) {
-      setState(() {
-        _sites = sites;
-        _loadingSites = false;
-        if (sites.isEmpty) {
-          _errorMessage = 'Aucun bâtiment trouvé. Vérifiez votre compte professionnel.';
+    
+    try {
+      final sites = await _api.getSites(widget.accessToken);
+      
+      final savedSiteId = await _storage.getSiteId();
+      final savedFloorId = await _storage.getFloorId();
+      final savedWorkspaceId = await _storage.getWorkspaceId();
+
+      Map<String, dynamic>? initialSite;
+      Map<String, dynamic>? initialFloor;
+      Map<String, dynamic>? initialWorkspace;
+      String? initialRoomPrefix;
+      List<Map<String, dynamic>> initialFloors = [];
+      Map<String, List<Map<String, dynamic>>> initialRooms = {};
+
+      if (savedSiteId != null) {
+        try {
+          initialSite = sites.firstWhere((s) => s['id'].toString() == savedSiteId);
+          initialFloors = await _api.getFloors(widget.accessToken, savedSiteId);
+          
+          if (savedFloorId != null) {
+            initialFloor = initialFloors.firstWhere((f) => f['id'].toString() == savedFloorId);
+            final workspaces = await _api.getWorkspaces(widget.accessToken, savedFloorId);
+            
+            for (final ws in workspaces) {
+              final String name = ws['name']?.toString() ?? ws['id'].toString();
+              final lastDash = name.lastIndexOf('-');
+              String roomName = name;
+              if (lastDash > 0 && lastDash < name.length - 1) {
+                final suffix = name.substring(lastDash + 1);
+                if (suffix.length <= 4 && !suffix.contains(' ')) {
+                  roomName = name.substring(0, lastDash);
+                }
+              }
+              initialRooms.putIfAbsent(roomName, () => []).add(ws);
+              
+              if (ws['id'].toString() == savedWorkspaceId) {
+                initialWorkspace = ws;
+                initialRoomPrefix = roomName;
+              }
+            }
+          }
+        } catch (e) {
+          // If pre-fill fails (e.g., ID no longer exists), ignore and fallback to empty
         }
-      });
+      }
+
+      if (mounted) {
+        setState(() {
+          _sites = sites;
+          
+          if (initialSite != null) {
+            _selectedSite = initialSite;
+            _floors = initialFloors;
+            _currentStep = 1;
+          }
+          
+          if (initialFloor != null) {
+            _selectedFloor = initialFloor;
+            _rooms = initialRooms;
+            _currentStep = 2;
+          }
+          
+          if (initialWorkspace != null && initialRoomPrefix != null) {
+            _selectedRoomPrefix = initialRoomPrefix;
+            _selectedWorkspace = initialWorkspace;
+            _currentStep = 3;
+          }
+          
+          _loadingSites = false;
+          if (sites.isEmpty) {
+            _errorMessage = 'Aucun bâtiment trouvé. Vérifiez votre compte professionnel.';
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = "Erreur de chargement: $e";
+          _loadingSites = false;
+        });
+      }
     }
   }
+
+  int _currentStep = 0;
+  String? _selectedRoomPrefix;
+  Map<String, List<Map<String, dynamic>>> _rooms = {};
+
+  // Search queries
+  String _siteSearch = '';
+  String _floorSearch = '';
+  String _roomSearch = '';
 
   Future<void> _onSiteSelected(Map<String, dynamic> site) async {
     setState(() {
       _selectedSite = site;
       _selectedFloor = null;
+      _selectedRoomPrefix = null;
       _selectedWorkspace = null;
       _floors = [];
-      _workspaces = [];
+      _rooms = {};
+      _floorSearch = ''; // Reset next step search
       _loadingFloors = true;
+      _currentStep = 1;
     });
     final floors = await _api.getFloors(widget.accessToken, site['id'].toString());
     if (mounted) {
@@ -69,40 +153,82 @@ class _SetupScreenState extends State<SetupScreen> {
   Future<void> _onFloorSelected(Map<String, dynamic> floor) async {
     setState(() {
       _selectedFloor = floor;
+      _selectedRoomPrefix = null;
       _selectedWorkspace = null;
-      _workspaces = [];
+      _rooms = {};
+      _roomSearch = ''; // Reset next step search
       _loadingWorkspaces = true;
+      _currentStep = 2;
     });
     final workspaces = await _api.getWorkspaces(widget.accessToken, floor['id'].toString());
+    
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+    for (final ws in workspaces) {
+      final String name = ws['name']?.toString() ?? ws['id'].toString();
+      final lastDash = name.lastIndexOf('-');
+      String roomName = name;
+      
+      if (lastDash > 0 && lastDash < name.length - 1) {
+        final suffix = name.substring(lastDash + 1);
+        if (suffix.length <= 4 && !suffix.contains(' ')) {
+          roomName = name.substring(0, lastDash);
+        }
+      }
+      grouped.putIfAbsent(roomName, () => []).add(ws);
+    }
+
     if (mounted) {
       setState(() {
-        _workspaces = workspaces;
+        _rooms = grouped;
         _loadingWorkspaces = false;
       });
     }
   }
 
-  Future<void> _confirm() async {
-    if (_selectedWorkspace == null || _selectedFloor == null || _selectedSite == null) {
+  Future<void> _confirm(Map<String, dynamic> ws) async {
+    setState(() => _selectedWorkspace = ws);
+    
+    if (_selectedFloor == null || _selectedSite == null) {
       return;
     }
     await _storage.saveSiteId(_selectedSite!['id'].toString());
     await _storage.saveFloorId(_selectedFloor!['id'].toString());
-    await _storage.saveWorkspaceId(_selectedWorkspace!['id'].toString());
+    await _storage.saveWorkspaceId(ws['id'].toString());
     await _storage.saveWorkspaceName(
-      _selectedWorkspace!['name']?.toString() ?? _selectedWorkspace!['id'].toString(),
+      ws['name']?.toString() ?? ws['id'].toString(),
     );
 
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
-    );
+    
+    // If launched from HomeScreen (can pop), just return. 
+    // If launched from LoginScreen (replaced root), push new HomeScreen.
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const HomeScreen()),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final filteredSites = _sites.where((s) {
+      final name = s['name']?.toString() ?? s['id'].toString();
+      return name.toLowerCase().contains(_siteSearch.toLowerCase());
+    }).toList();
+
+    final filteredFloors = _floors.where((f) {
+      final name = f['name']?.toString() ?? f['id'].toString();
+      return name.toLowerCase().contains(_floorSearch.toLowerCase());
+    }).toList();
+
+    final filteredRooms = _rooms.keys.where((r) {
+      return r.toLowerCase().contains(_roomSearch.toLowerCase());
+    }).toList();
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Choisir votre bureau')),
+      appBar: AppBar(title: const Text('Configuration')),
       body: _loadingSites
           ? const Center(child: CircularProgressIndicator())
           : _errorMessage != null
@@ -112,79 +238,145 @@ class _SetupScreenState extends State<SetupScreen> {
                     child: Text(_errorMessage!, style: const TextStyle(color: Colors.red)),
                   ),
                 )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // ── Bâtiment ──────────────────────────────────────
-                      _sectionTitle('🏢 Bâtiment'),
-                      ..._sites.map(
-                        (site) => _SelectTile(
-                          label: site['name']?.toString() ?? site['id'].toString(),
-                          selected: _selectedSite?['id'] == site['id'],
-                          onTap: () => _onSiteSelected(site),
-                        ),
+              : Stepper(
+                  currentStep: _currentStep,
+                  onStepTapped: (step) {
+                    if (step == 0) setState(() => _currentStep = 0);
+                    if (step == 1 && _selectedSite != null) setState(() => _currentStep = 1);
+                    if (step == 2 && _selectedFloor != null) setState(() => _currentStep = 2);
+                    if (step == 3 && _selectedRoomPrefix != null) setState(() => _currentStep = 3);
+                  },
+                  controlsBuilder: (context, details) {
+                    return const SizedBox.shrink(); // Hide default buttons completely
+                  },
+                  steps: [
+                    Step(
+                      title: const Text('Bâtiment'),
+                      subtitle: _selectedSite != null && _currentStep != 0
+                          ? Text(_selectedSite!['name']?.toString() ?? '')
+                          : null,
+                      state: _selectedSite != null ? StepState.complete : StepState.editing,
+                      isActive: _currentStep >= 0,
+                      content: Column(
+                        children: [
+                          if (_sites.length > 5)
+                            _buildSearchBar('Rechercher un bâtiment...', (v) => setState(() => _siteSearch = v)),
+                          ...filteredSites.map((site) => _SelectTile(
+                            label: site['name']?.toString() ?? site['id'].toString(),
+                            selected: _selectedSite?['id'] == site['id'],
+                            onTap: () => _onSiteSelected(site),
+                          )),
+                          if (filteredSites.isEmpty)
+                            const Padding(padding: EdgeInsets.all(16), child: Text('Aucun résultat')),
+                        ],
                       ),
-
-                      // ── Étage ─────────────────────────────────────────
-                      if (_selectedSite != null) ...[
-                        const SizedBox(height: 24),
-                        _sectionTitle('🏗️ Étage'),
-                        if (_loadingFloors)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator()),
-                          )
-                        else
-                          ..._floors.map(
-                            (floor) => _SelectTile(
-                              label: floor['name']?.toString() ?? floor['id'].toString(),
-                              selected: _selectedFloor?['id'] == floor['id'],
-                              onTap: () => _onFloorSelected(floor),
+                    ),
+                    Step(
+                      title: const Text('Étage'),
+                      subtitle: _selectedFloor != null && _currentStep != 1
+                          ? Text(_selectedFloor!['name']?.toString() ?? '')
+                          : null,
+                      state: _selectedFloor != null ? StepState.complete : StepState.editing,
+                      isActive: _currentStep >= 1,
+                      content: _loadingFloors
+                          ? const Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())
+                          : Column(
+                              children: [
+                                if (_floors.length > 5)
+                                  _buildSearchBar('Rechercher un étage...', (v) => setState(() => _floorSearch = v)),
+                                ...filteredFloors.map((floor) => _SelectTile(
+                                  label: floor['name']?.toString() ?? floor['id'].toString(),
+                                  selected: _selectedFloor?['id'] == floor['id'],
+                                  onTap: () => _onFloorSelected(floor),
+                                )),
+                                if (filteredFloors.isEmpty)
+                                  const Padding(padding: EdgeInsets.all(16), child: Text('Aucun résultat')),
+                              ],
                             ),
-                          ),
-                      ],
-
-                      // ── Bureau ────────────────────────────────────────
-                      if (_selectedFloor != null) ...[
-                        const SizedBox(height: 24),
-                        _sectionTitle('🪑 Bureau'),
-                        if (_loadingWorkspaces)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator()),
-                          )
-                        else
-                          ..._workspaces.map(
-                            (ws) => _SelectTile(
-                              label: ws['name']?.toString() ?? ws['id'].toString(),
-                              selected: _selectedWorkspace?['id'] == ws['id'],
-                              onTap: () => setState(() => _selectedWorkspace = ws),
+                    ),
+                    Step(
+                      title: const Text('Zone / Salle'),
+                      subtitle: _selectedRoomPrefix != null && _currentStep != 2
+                          ? Text(_selectedRoomPrefix!)
+                          : null,
+                      state: _selectedRoomPrefix != null ? StepState.complete : StepState.editing,
+                      isActive: _currentStep >= 2,
+                      content: _loadingWorkspaces
+                          ? const Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator())
+                          : Column(
+                              children: [
+                                if (_rooms.length > 5)
+                                  _buildSearchBar('Rechercher une salle...', (v) => setState(() => _roomSearch = v)),
+                                ...filteredRooms.map((roomName) {
+                                  final count = _rooms[roomName]!.length;
+                                  return _SelectTile(
+                                    label: "$roomName ($count place${count > 1 ? 's' : ''})",
+                                    selected: _selectedRoomPrefix == roomName,
+                                    onTap: () {
+                                      setState(() {
+                                        _selectedRoomPrefix = roomName;
+                                        _selectedWorkspace = null;
+                                        _currentStep = 3;
+                                      });
+                                    },
+                                  );
+                                }),
+                                if (filteredRooms.isEmpty)
+                                  const Padding(padding: EdgeInsets.all(16), child: Text('Aucun résultat')),
+                              ],
                             ),
-                          ),
-                      ],
-
-                      const SizedBox(height: 32),
-                      ElevatedButton(
-                        onPressed: _selectedWorkspace != null ? _confirm : null,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blue,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size.fromHeight(50),
-                        ),
-                        child: const Text('Confirmer', style: TextStyle(fontSize: 16)),
+                    ),
+                    Step(
+                      title: const Text('Place exacte'),
+                      subtitle: _selectedWorkspace != null && _currentStep != 3
+                          ? Text(_selectedWorkspace!['name']?.toString() ?? '')
+                          : null,
+                      state: _selectedWorkspace != null ? StepState.complete : StepState.editing,
+                      isActive: _currentStep >= 3,
+                      content: Column(
+                        children: (_selectedRoomPrefix != null ? _rooms[_selectedRoomPrefix!] ?? [] : []).map((ws) {
+                          final name = ws['name']?.toString() ?? ws['id'].toString();
+                          final lastDash = name.lastIndexOf('-');
+                          String shortName = name;
+                          if (lastDash > 0 && lastDash < name.length - 1) {
+                            final suffix = name.substring(lastDash + 1);
+                            if (suffix.length <= 4) shortName = "Place $suffix";
+                          }
+                          return _SelectTile(
+                            label: shortName,
+                            selected: _selectedWorkspace?['id'] == ws['id'],
+                            onTap: () => _confirm(ws),
+                          );
+                        }).toList(),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
     );
   }
 
-  Widget _sectionTitle(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-      );
+  Widget _buildSearchBar(String hint, Function(String) onChanged) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: const Icon(Icons.search, size: 20),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: Colors.grey.shade300),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: Colors.grey.shade300),
+          ),
+        ),
+        onChanged: onChanged,
+      ),
+    );
+  }
 }
 
 class _SelectTile extends StatelessWidget {
@@ -196,15 +388,27 @@ class _SelectTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    
     return Card(
-      color: selected ? Colors.blue.shade50 : null,
+      elevation: selected ? 0 : 1,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: selected ? const BorderSide(color: Colors.blue, width: 2) : BorderSide.none,
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: selected ? colorScheme.primary : Colors.transparent,
+          width: 2,
+        ),
       ),
+      color: selected ? colorScheme.primaryContainer : null,
       child: ListTile(
-        title: Text(label),
-        trailing: selected ? const Icon(Icons.check_circle, color: Colors.blue) : null,
+        title: Text(
+          label,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+            color: selected ? colorScheme.onPrimaryContainer : null,
+          ),
+        ),
+        trailing: selected ? Icon(Icons.check_circle, color: colorScheme.primary) : null,
         onTap: onTap,
       ),
     );
