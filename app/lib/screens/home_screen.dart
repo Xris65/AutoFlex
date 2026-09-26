@@ -36,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Set<String> _bookedDates = {};
   Set<String> _ignoredDates = {};
   Map<String, String> _bookedElsewhereMap = {};
+  Map<String, String> _occupiedByOthers = {};
 
   final Map<int, String> _weekDays = {
     1: 'Lundi',
@@ -51,8 +52,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _notifyFailure = true;
   int _projectionsCount = 4;
   bool _hideWeekends = true; // Actif par défaut
-  DateTime? _vacationStart;
-  DateTime? _vacationEnd;
+  List<DateTimeRange> _vacations = [];
+
   bool _compactMode = false;
   bool _showAllReservations = true;
   final ValueNotifier<String> _loadingTextNotifier = ValueNotifier("Démarrage d'AutoFlex...");
@@ -60,11 +61,13 @@ class _HomeScreenState extends State<HomeScreen> {
   late PageController _pageController;
 
   bool _isVacation(DateTime date) {
-    if (_vacationStart == null || _vacationEnd == null) return false;
     final d = DateTime(date.year, date.month, date.day);
-    final s = DateTime(_vacationStart!.year, _vacationStart!.month, _vacationStart!.day);
-    final e = DateTime(_vacationEnd!.year, _vacationEnd!.month, _vacationEnd!.day);
-    return d.compareTo(s) >= 0 && d.compareTo(e) <= 0;
+    for (final v in _vacations) {
+      final start = DateTime(v.start.year, v.start.month, v.start.day);
+      final end = DateTime(v.end.year, v.end.month, v.end.day);
+      if (!d.isBefore(start) && !d.isAfter(end)) return true;
+    }
+    return false;
   }
 
   void _showTopToast(String message, {bool isError = false, bool isSuccess = false}) {
@@ -146,7 +149,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final projCount = await _storage.getProjectionsCount();
     final initialTab = await _storage.getInitialTab();
     final hideWe = await _storage.getHideWeekends();
-    final vac = await _storage.getVacationDates();
+    final vacs = await _storage.getVacations();
     final comp = await _storage.getCompactMode();
     
     if (mounted) {
@@ -163,8 +166,10 @@ class _HomeScreenState extends State<HomeScreen> {
         _notifyFailure = notifFailure;
         _projectionsCount = projCount;
         _hideWeekends = hideWe;
-        _vacationStart = vac['start'] != null ? DateTime.tryParse(vac['start']!) : null;
-        _vacationEnd = vac['end'] != null ? DateTime.tryParse(vac['end']!) : null;
+        _vacations = vacs.map((v) => DateTimeRange(
+          start: DateTime.parse(v['start']!),
+          end: DateTime.parse(v['end']!),
+        )).toList();
         _compactMode = comp;
         if (_currentIndex == 0 && initialTab != 0) {
           _currentIndex = initialTab;
@@ -177,19 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Fetch latest bookings from API every time
     await _syncCalendar();
     
-    if (Platform.isAndroid) {
-      final hasSeen = await _storage.getHasSeenOptimization();
-      if (!hasSeen && mounted) {
-        await _storage.saveHasSeenOptimization(true);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const OptimizationScreen()),
-            ).then((_) => _checkPermissionsStatus());
-          }
-        });
-      }
-    }
+
     await _checkPermissionsStatus();
 
     if (mounted) {
@@ -243,11 +236,24 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _toggleAutomation(bool val) async {
+    if (val && _selectedDays.isEmpty) {
+      _showTopToast('Veuillez sélectionner au moins un jour récurrent.', isError: true);
+      return;
+    }
+    
     setState(() => _automationEnabled = val);
     await _storage.saveAutomationEnabled(val);
 
     if (val) {
       if (Platform.isAndroid) {
+        final hasSeen = await _storage.getHasSeenOptimization();
+        if (!hasSeen && mounted) {
+          await _storage.saveHasSeenOptimization(true);
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const OptimizationScreen()),
+          ).then((_) => _checkPermissionsStatus());
+        }
+
         final now = DateTime.now();
         var targetDate = DateTime(now.year, now.month, now.day, _automationTime.hour, _automationTime.minute);
         if (targetDate.isBefore(now)) {
@@ -287,6 +293,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _selectedDays.sort();
       } else {
         _selectedDays.remove(day);
+        if (_selectedDays.isEmpty && _automationEnabled) {
+          _automationEnabled = false;
+          _storage.saveAutomationEnabled(false);
+          _showTopToast('Automatisation désactivée (aucun jour sélectionné)');
+        }
       }
     });
     _storage.saveDays(_selectedDays);
@@ -347,7 +358,7 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
           title: const Text('AutoFlex'),
           actions: [
-            if (Platform.isAndroid && _permissionStatus != 0)
+            if (Platform.isAndroid && _automationEnabled)
               IconButton(
                 icon: Icon(
                   Icons.shield_rounded, 
@@ -441,28 +452,28 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_vacationStart != null && _vacationEnd != null)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.orange),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.beach_access, color: Colors.orange),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'Mode Congés activé du ${_vacationStart!.day}/${_vacationStart!.month} au ${_vacationEnd!.day}/${_vacationEnd!.month}. L\'automatisation est en pause sur ces dates.',
-                              style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold),
+                  if (_vacations.any((v) => DateTime.now().isAfter(v.start.subtract(const Duration(days: 1))) && DateTime.now().isBefore(v.end.add(const Duration(days: 1)))))
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.orange),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.beach_access, color: Colors.orange),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                "Mode Congés activé. L'automatisation est en pause sur cette date.",
+                                style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
                   // ── Current workspace card ───────────────────────────────────
                   Card(
                     clipBehavior: Clip.antiAlias,
@@ -640,81 +651,139 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   // ── Mode Congés ──────────────────────────────────────────────
                   Card(
-                    color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange.withValues(alpha: 0.1) : null,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: (_vacationStart != null && _vacationEnd != null) ? const BorderSide(color: Colors.orange) : BorderSide.none,
-                    ),
-                    child: ListTile(
-                      title: const Text('Mode Congés / Pause', style: TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text(
-                        (_vacationStart != null && _vacationEnd != null)
-                          ? 'Du ${_vacationStart!.day}/${_vacationStart!.month} au ${_vacationEnd!.day}/${_vacationEnd!.month}'
-                          : 'Suspendre temporairement l\'automatisation',
-                        style: TextStyle(fontSize: 12, color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange : null),
-                      ),
-                      leading: Icon(Icons.beach_access, color: (_vacationStart != null && _vacationEnd != null) ? Colors.orange : Colors.grey),
-                      trailing: (_vacationStart != null && _vacationEnd != null)
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, color: Colors.orange),
-                            tooltip: 'Annuler les congés',
-                            onPressed: () {
-                              setState(() {
-                                _vacationStart = null;
-                                _vacationEnd = null;
-                              });
-                              _storage.saveVacationDates(null, null);
-                            },
-                          )
-                        : const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
-                      onTap: () async {
-                        final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-                        
-                        DateTime? safeStart = _vacationStart;
-                        DateTime? safeEnd = _vacationEnd;
-                        
-                        if (safeStart != null && safeStart.isBefore(today)) {
-                          safeStart = today;
-                        }
-                        if (safeEnd != null && safeEnd.isBefore(today)) {
-                          safeStart = null;
-                          safeEnd = null;
-                        }
-
-                        final picked = await showDateRangePicker(
-                          context: context,
-                          firstDate: today,
-                          lastDate: today.add(const Duration(days: 365)),
-                          initialDateRange: (safeStart != null && safeEnd != null)
-                              ? DateTimeRange(start: safeStart, end: safeEnd)
-                              : null,
-                          saveText: 'VALIDER',
-                          builder: (context, child) {
-                            return Theme(
-                              data: Theme.of(context).copyWith(
-                                colorScheme: Theme.of(context).colorScheme.copyWith(
-                                  primary: Colors.orange,
-                                  onPrimary: Colors.white,
-                                ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const ListTile(
+                            leading: Icon(Icons.beach_access, color: Colors.orange),
+                            title: Text('Mes Congés / Absences', style: TextStyle(fontWeight: FontWeight.bold)),
+                            subtitle: Text('L\'automatisation est désactivée sur ces dates', style: TextStyle(fontSize: 12)),
+                          ),
+                          if (_vacations.isNotEmpty) const Divider(height: 1),
+                          ..._vacations.map((v) {
+                            return ListTile(
+                              dense: true,
+                              title: Text('Du ${v.start.day}/${v.start.month}/${v.start.year} au ${v.end.day}/${v.end.month}/${v.end.year}'),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.delete, color: Colors.redAccent, size: 20),
+                                onPressed: () {
+                                  setState(() => _vacations.remove(v));
+                                  _storage.saveVacations(_vacations.map((v) => {'start': v.start.toIso8601String(), 'end': v.end.toIso8601String()}).toList());
+                                },
                               ),
-                              child: child!,
                             );
-                          },
-                        );
-                        if (picked != null) {
-                          setState(() {
-                            _vacationStart = picked.start;
-                            _vacationEnd = picked.end;
-                          });
-                          _storage.saveVacationDates(
-                            picked.start.toIso8601String(),
-                            picked.end.toIso8601String(),
-                          );
-                        }
-                      },
+                          }),
+                          Padding(
+                            padding: const EdgeInsets.all(8.0),
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.add),
+                              label: const Text('Ajouter une période'),
+                              onPressed: () async {
+                                final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+                                DateTimeRange? picked;
+                                bool userConfirmed = false;
+                                var conflicts = <String>[];
+                                var toCleanLocally = <String>[];
+                                
+                                while (!userConfirmed) {
+                                  picked = await showDateRangePicker(
+                                    context: context,
+                                    firstDate: today,
+                                    lastDate: today.add(const Duration(days: 365)),
+                                    initialDateRange: picked,
+                                    saveText: 'VALIDER',
+                                  );
+                                  
+                                  if (picked == null) break; // User closed the date picker itself
+                                  
+                                  // AUTO-CANCEL bookings and requests in this new vacation period
+                                  conflicts.clear();
+                                  toCleanLocally.clear();
+                                  for (var i = 0; i <= picked.end.difference(picked.start).inDays; i++) {
+                                    final d = picked.start.add(Duration(days: i));
+                                    final dateStr = d.toIso8601String().split('T').first;
+                                    
+                                    if (_requestedDates.contains(dateStr)) {
+                                      toCleanLocally.add(dateStr);
+                                    }
+                                    
+                                    if (_bookedDates.contains(dateStr) || 
+                                        _bookedElsewhereMap.containsKey(dateStr)) {
+                                      conflicts.add(dateStr);
+                                      toCleanLocally.add(dateStr);
+                                    }
+                                  }
+                                  
+                                  if (conflicts.isNotEmpty) {
+                                    final p = picked;
+                                    final confirm = await showDialog<bool>(
+                                      context: context,
+                                      builder: (context) => AlertDialog(
+                                        title: const Text('Réservations existantes'),
+                                        content: Text("Pour vos congés du ${p.start.day}/${p.start.month} au ${p.end.day}/${p.end.month}, vous avez des réservations confirmées :\n\n${conflicts.map((d) => '• $d').join('\n')}\n\nVoulez-vous ajouter ce congé et annuler automatiquement ces journées ?"),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () => Navigator.pop(context, false),
+                                            child: const Text('RECTIFIER'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () => Navigator.pop(context, true),
+                                            child: const Text('CONFIRMER'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    
+                                    if (confirm == true) {
+                                      userConfirmed = true;
+                                    } else {
+                                      // User clicked RECTIFIER. The while loop continues and re-opens the picker.
+                                    }
+                                  } else {
+                                    userConfirmed = true;
+                                  }
+                                }
+                                
+                                if (picked != null && userConfirmed) {
+                                  if (conflicts.isNotEmpty) {
+                                    if (!mounted) return;
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    messenger.showSnackBar(SnackBar(content: Text('Annulation de ${conflicts.length} journée(s)...')));
+                                    
+                                    final token = await _api.refreshMyToken();
+                                    if (token != null) {
+                                      await Future.wait(
+                                        conflicts.map((dateStr) => _api.cancelBookingByDate(token, dateStr))
+                                      );
+                                    }
+                                    
+                                    if (toCleanLocally.isNotEmpty) {
+                                      setState(() {
+                                        for (final dateStr in toCleanLocally) {
+                                          _bookedDates.remove(dateStr);
+                                          _requestedDates.remove(dateStr);
+                                          _bookedElsewhereMap.remove(dateStr);
+                                        }
+                                      });
+                                      _storage.saveBookedDates(_bookedDates.toList());
+                                      _storage.saveRequestedDates(_requestedDates.toList());
+                                      _storage.saveBookedElsewhereDates(_bookedElsewhereMap.keys.toList());
+                                    }
+                                    
+                                    messenger.showSnackBar(const SnackBar(content: Text('Journées libérées avec succès.')));
+                                  }
+                                  
+                                  setState(() => _vacations.add(picked!));
+                                  _storage.saveVacations(_vacations.map((v) => {'start': v.start.toIso8601String(), 'end': v.end.toIso8601String()}).toList());
+                                }
+                              },
+                            ),
+                          )
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
+                    const SizedBox(height: 16),
                   
                   // ── Toggle Automatisation ────────────────────────────────────
                   Card(
@@ -814,12 +883,23 @@ class _HomeScreenState extends State<HomeScreen> {
       
       bool isBooked = _bookedDates.contains(dateStr);
       bool isRequested = _requestedDates.contains(dateStr);
-      bool isOccupied = _bookedElsewhereMap.containsKey(dateStr) && _showAllReservations;
+      bool isElsewhere = _bookedElsewhereMap.containsKey(dateStr);
+      bool isOccupiedByOthers = !isBooked && !isElsewhere && _occupiedByOthers.containsKey(dateStr);
       bool isRecurring = _automationEnabled && _selectedDays.contains(date.weekday);
       if (_isVacation(date)) isRecurring = false;
 
-      if (isOccupied) {
-        upcoming.add({"date": date, "source": "Ailleurs", "isBooked": true, "name": _bookedElsewhereMap[dateStr]});
+      if (isElsewhere) {
+        if (_showAllReservations) {
+          upcoming.add({"date": date, "source": "Ailleurs", "isBooked": true, "name": _bookedElsewhereMap[dateStr]});
+        } else if (isRecurring && recurringProjectionsCount < _projectionsCount) {
+          upcoming.add({"date": date, "source": "Ailleurs", "isBooked": false, "name": _bookedElsewhereMap[dateStr]});
+          recurringProjectionsCount++;
+        }
+      } else if (isOccupiedByOthers) {
+        if (isRecurring && recurringProjectionsCount < _projectionsCount) {
+          upcoming.add({"date": date, "source": "Occupé", "isBooked": false, "name": _occupiedByOthers[dateStr]});
+          recurringProjectionsCount++;
+        }
       } else if (isRequested) {
         upcoming.add({"date": date, "source": "Calendrier", "isBooked": isBooked});
       } else if (isBooked) {
@@ -860,13 +940,13 @@ class _HomeScreenState extends State<HomeScreen> {
             visualDensity: _compactMode ? VisualDensity.compact : null,
             contentPadding: _compactMode ? const EdgeInsets.symmetric(horizontal: 8, vertical: 0) : null,
             leading: Icon(
-              source == 'Ailleurs' ? Icons.person : (isBooked ? Icons.check_circle : Icons.pending),
-              color: source == 'Ailleurs' ? Colors.orange.shade900 : (isBooked ? Colors.green : Colors.blue),
+              source == 'Ailleurs' ? Icons.person : (source == 'Occupé' ? Icons.person_off : (isBooked ? Icons.check_circle : Icons.pending)),
+              color: source == 'Ailleurs' ? Colors.orange.shade900 : (source == 'Occupé' ? Colors.grey.shade700 : (isBooked ? Colors.green : Colors.blue)),
             ),
             title: Text('$weekDayName ${date.day}/${date.month}'),
             subtitle: Text(
-              source == 'Ailleurs' ? 'Réservé sur un autre bureau (${item["name"] ?? "Ailleurs"})' : (isBooked ? 'Déjà réservé' : 'Sera réservé (Automatique)'),
-              style: TextStyle(color: source == 'Ailleurs' ? Colors.orange.shade900 : (isBooked ? Colors.green : Colors.blue), fontSize: _compactMode ? 10 : 12),
+              source == 'Ailleurs' ? 'Réservé sur un autre bureau (${item["name"] ?? "Ailleurs"})' : (source == 'Occupé' ? 'Indisponible (réservé par ${item["name"] ?? "qqn d\'autre"})' : (isBooked ? 'Déjà réservé' : 'Sera réservé (Automatique)')),
+              style: TextStyle(color: source == 'Ailleurs' ? Colors.orange.shade900 : (source == 'Occupé' ? Colors.grey.shade700 : (isBooked ? Colors.green : Colors.blue)), fontSize: _compactMode ? 10 : 12),
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -875,15 +955,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   label: Text(source, style: const TextStyle(fontSize: 10)),
                   backgroundColor: source == 'Calendrier' 
                     ? Colors.purple.withValues(alpha: 0.1) 
-                    : (source == 'Ailleurs' ? Colors.orange.withValues(alpha: 0.3) : Colors.orange.withValues(alpha: 0.1)),
+                    : (source == 'Ailleurs' ? Colors.orange.withValues(alpha: 0.3) : (source == 'Occupé' ? Colors.grey.withValues(alpha: 0.2) : Colors.orange.withValues(alpha: 0.1))),
                   visualDensity: VisualDensity.compact,
                 ),
-                IconButton(
-                  icon: Icon(source == 'Calendrier' ? Icons.delete_outline : Icons.block, size: 20),
-                  color: Colors.redAccent,
-                  tooltip: source == 'Calendrier' ? 'Supprimer' : 'Bloquer',
-                  onPressed: () => _quickAction(date, isBooked, source),
-                ),
+                if (source != 'Occupé')
+                  IconButton(
+                    icon: Icon(isBooked ? Icons.delete_outline : Icons.block, size: 20),
+                    color: Colors.redAccent,
+                    tooltip: isBooked ? 'Supprimer' : 'Bloquer',
+                    onPressed: () => _quickAction(date, isBooked, source),
+                  ),
               ],
             ),
           ),
@@ -940,6 +1021,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Opacity(
                   opacity: _isCalendarBusy ? 0.5 : 1.0,
                   child: TableCalendar(
+                    enabledDayPredicate: (day) {
+                      final normDay = DateTime(day.year, day.month, day.day);
+                      if (_hideWeekends && (normDay.weekday == DateTime.saturday || normDay.weekday == DateTime.sunday)) {
+                        return false;
+                      }
+                      for (final v in _vacations) {
+                        final start = DateTime(v.start.year, v.start.month, v.start.day);
+                        final end = DateTime(v.end.year, v.end.month, v.end.day);
+                        if (!normDay.isBefore(start) && !normDay.isAfter(end)) {
+                          return false;
+                        }
+                      }
+                      return true;
+                    },
                     firstDay: DateTime.now().subtract(const Duration(days: 365)),
                     lastDay: DateTime.now().add(const Duration(days: 365)),
                     focusedDay: _focusedDay,
@@ -957,8 +1052,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     onPageChanged: (focusedDay) {
-                      _focusedDay = focusedDay;
-                    },
+                        _focusedDay = focusedDay;
+                      },
                     onDaySelected: (selectedDay, focusedDay) {
                       _handleDateTap(selectedDay);
                     },
@@ -1004,7 +1099,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final isBooked = _bookedDates.contains(dateStr);
     final isRequested = _requestedDates.contains(dateStr);
     final isIgnored = _ignoredDates.contains(dateStr);
-    final isOccupiedByOthers = !isBooked && _bookedElsewhereMap.containsKey(dateStr) && _showAllReservations;
+    final isElsewhere = !isBooked && _bookedElsewhereMap.containsKey(dateStr) && _showAllReservations;
+    final isOccupiedByOthers = !isBooked && !isElsewhere && _occupiedByOthers.containsKey(dateStr);
 
     Color? bgColor;
     Color textColor = isOutside ? Colors.grey : Theme.of(context).colorScheme.onSurface;
@@ -1019,10 +1115,13 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (isIgnored) {
       bgColor = Colors.red.withValues(alpha: 0.8);
       textColor = Colors.white;
-    } else if (isOccupiedByOthers) {
+    } else if (isElsewhere) {
       bgColor = Colors.orange.shade200;
       textColor = Colors.orange.shade900;
       strikeThrough = false;
+    } else if (isOccupiedByOthers) {
+      bgColor = Colors.grey.shade400;
+      textColor = Colors.white;
     } else if (isToday) {
       bgColor = Colors.lightBlue.withValues(alpha: 0.3);
     }
@@ -1080,28 +1179,37 @@ class _HomeScreenState extends State<HomeScreen> {
     
     setState(() => _isCalendarBusy = true);
     try {
+      final token = await _api.refreshMyToken();
+      final workspaceId = await _storage.getWorkspaceId();
+      if (token == null || workspaceId == null) return;
+
       if (isBooked) {
-        final token = await _api.refreshMyToken();
-        final workspaceId = await _storage.getWorkspaceId();
-        if (token != null && workspaceId != null) {
+        if (source == 'Ailleurs') {
+          await _api.cancelBookingByDate(token, dateStr);
+        } else {
           await _api.cancelReservation(dateStr, token, workspaceId);
         }
       }
+
       setState(() {
-        _requestedDates.remove(dateStr);
-        _bookedDates.remove(dateStr);
-        if (source == 'Récurrent') {
-          _ignoredDates.add(dateStr); // Only block automation
+        if (isBooked) {
+          if (source == 'Ailleurs') {
+            _bookedElsewhereMap.remove(dateStr);
+          } else {
+            _bookedDates.remove(dateStr);
+            _requestedDates.remove(dateStr);
+          }
+        } else {
+          _ignoredDates.add(dateStr);
         }
       });
+
       _storage.saveRequestedDates(_requestedDates.toList());
       _storage.saveBookedDates(_bookedDates.toList());
-      if (source == 'Récurrent') {
-        _storage.saveIgnoredDates(_ignoredDates.toList());
-      }
+      _storage.saveIgnoredDates(_ignoredDates.toList());
       
       if (mounted) {
-        _showTopToast(source == 'Calendrier' ? 'Réservation supprimée' : 'Jour bloqué ($dateStr)');
+        _showTopToast(isBooked ? 'Réservation supprimée' : 'Jour bloqué ($dateStr)');
       }
     } finally {
       if (mounted) setState(() => _isCalendarBusy = false);
@@ -1187,6 +1295,20 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_isLoading) _loadingTextNotifier.value = "Récupération de vos réservations...";
 
       // Fetch the user's specific bookings — here (this desk) + elsewhere (other desks)
+            if (_isLoading) _loadingTextNotifier.value = "Récupération de l'occupation du bureau...";
+      
+      // La réservation manuelle par d'autres est limitée à J+13. On ne vérifie que cette période !
+      List<String> visibleDates = [];
+      final today = DateTime.now();
+      for (int i = 0; i <= 13; i++) {
+        final d = today.add(Duration(days: i));
+        if (_hideWeekends && (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday)) continue;
+        visibleDates.add(d.toIso8601String().split('T').first);
+      }
+      
+      final floorId = await _storage.getFloorId();
+      final occupiedDates = floorId != null ? await _api.getWorkspaceOccupancy(accessToken, workspaceId, floorId, visibleDates) : <String, String>{};
+
       final myBookings = await _api.getMyReservations(accessToken, workspaceId);
       final bookedHere = myBookings.here;
       final bookedElsewhere = myBookings.elsewhere;
@@ -1211,7 +1333,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       if (_isLoading) {
-        _loadingTextNotifier.value = "C'est presque prêt !";
+        _loadingTextNotifier.value = "On y est presque !";
         await Future.delayed(const Duration(milliseconds: 1000));
       }
 
@@ -1222,6 +1344,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _ignoredDates = newIgnoredDates;
           _bookedElsewhereMap = bookedElsewhere; // reuse field for "booked elsewhere by me"
         });
+          setState(() { _occupiedByOthers = occupiedDates; });
         _storage.saveBookedDates(_bookedDates.toList());
         _storage.saveRequestedDates(_requestedDates.toList());
         _storage.saveIgnoredDates(_ignoredDates.toList());
@@ -1291,6 +1414,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final isBooked = _bookedDates.contains(dateStr);
     final isRequested = _requestedDates.contains(dateStr);
     final isIgnored = _ignoredDates.contains(dateStr);
+    final isElsewhere = _bookedElsewhereMap.containsKey(dateStr) && _showAllReservations;
+    final isOccupiedByOthers = !isBooked && !isElsewhere && _occupiedByOthers.containsKey(dateStr);
 
     final differenceInDays = day.difference(today).inDays;
     final isBookableNow = differenceInDays <= 13;
@@ -1315,12 +1440,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     leading: Icon(Icons.weekend, color: Colors.grey),
                     title: Text('Les nouvelles réservations le week-end sont désactivées.', style: TextStyle(color: Colors.grey, fontSize: 12)),
                   )
-                else if (_bookedElsewhereMap.containsKey(dateStr))
+                else if (isElsewhere)
                   ListTile(
                     leading: Icon(Icons.person_off, color: Colors.orange.shade900),
                     title: Text('Libérer mon autre bureau (${_bookedElsewhereMap[dateStr] ?? "Ailleurs"})', style: TextStyle(color: Colors.orange.shade900, fontSize: 13, fontWeight: FontWeight.bold)),
                     subtitle: const Text("Annule la réservation que vous avez faite sur cet autre bureau ce jour-là.", style: TextStyle(fontSize: 11)),
                     onTap: () => Navigator.pop(context, 'cancel_elsewhere'),
+                  )
+                else if (isOccupiedByOthers)
+                  ListTile(
+                    leading: const Icon(Icons.person_off, color: Colors.grey),
+                    title: const Text('Place indisponible', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+                    subtitle: Text("Réservé par ${_occupiedByOthers[dateStr]}.", style: const TextStyle(color: Colors.grey, fontSize: 11)),
                   )
                 else
                   ListTile(
@@ -1337,7 +1468,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: Text(isBooked ? 'Libérer la place' : 'Annuler la demande'),
                   onTap: () => Navigator.pop(context, 'cancel'),
                 ),
-              if (!isIgnored && !isWeekendAndHidden && !_bookedElsewhereMap.containsKey(dateStr))
+              if (!isIgnored && !isWeekendAndHidden && !isElsewhere)
                 ListTile(
                   leading: const Icon(Icons.block, color: Colors.redAccent),
                   title: const Text('Bloquer (Ignorer l\'automatisation)'),
@@ -1671,6 +1802,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
+
+
+
+
+
 
 
 

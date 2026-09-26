@@ -277,28 +277,57 @@ class FlexApiService {
     return false;
   }
 
-  /// Fetch dates where the same workspace is booked by someone ELSE.
-  /// Uses the same /users/current/bookings endpoint but looks for OTHER workspaceIds
-  /// sharing the same floor — we detect occupation via a separate endpoint.
-  /// Simpler: just try POSTing a reservation; a 409 means occupied. 
-  /// Best approach: GET /workspaces/{id}/bookings or check workspace events.
-  Future<Set<String>> getWorkspaceOccupancy(String token, String workspaceId, List<String> dates) async {
-    final Set<String> occupied = {};
-    for (final date in dates) {
-      try {
-        final response = await http.get(
-          Uri.parse("$_apiBase/workspaces/$workspaceId/events/$date"),
-          headers: _authHeaders(token)..addAll({"roomz-source-type": "MyRoomzWeb"}),
-        );
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          // If events exist and it's not our own booking, it's occupied
-          if (data != null && (data is List ? data.isNotEmpty : data['id'] != null)) {
-            occupied.add(date);
-          }
-        }
-        // 404 = no booking on that date, skip
-      } catch (_) {}
+  /// Fetch dates where the workspace is booked by someone ELSE.
+  /// Uses the POST /floors/{floorId}/workspaces/calendars endpoint for each date.
+  Future<Map<String, String>> getWorkspaceOccupancy(String token, String workspaceId, String floorId, List<String> dates) async {
+    final Map<String, String> occupied = {};
+    final client = http.Client(); // Use a persistent client to reuse TCP/TLS connections
+    try {
+      // Execute in parallel chunks of 15 to avoid overwhelming the server
+      for (int i = 0; i < dates.length; i += 15) {
+        final chunk = dates.skip(i).take(15);
+        await Future.wait(chunk.map((date) async {
+          try {
+            final payload = {
+              "availableWorkspaceOnly": false,
+              "date": date,
+              "timeSlot": "FullDay",
+              "tagIds": [],
+              "workspaceType": "Desk"
+            };
+            final response = await client.post(
+              Uri.parse("$_apiBase/floors/$floorId/workspaces/calendars?length=100&offset=0"),
+              headers: _authHeaders(token)..addAll({
+                "roomz-source-type": "MyRoomzWeb",
+                "Content-Type": "application/json"
+              }),
+              body: jsonEncode(payload)
+            );
+            if (response.statusCode == 200) {
+              final data = jsonDecode(response.body);
+              final items = data['data'] ?? data['items'] ?? data['workspaces'] ?? data;
+              if (items is List) {
+                for (final item in items) {
+                  if (item['workspaceId'] == workspaceId || item['id'] == workspaceId) {
+                    // If the workspace is Reserved
+                    if (item['status'] == 'Reserved') {
+                      String name = "Quelqu'un d'autre";
+                      final bookedTimeSlot = item['bookedTimeSlot'];
+                      if (bookedTimeSlot != null && bookedTimeSlot['creator'] != null) {
+                        name = bookedTimeSlot['creator']['name'] ?? name;
+                      }
+                      occupied[date] = name;
+                    }
+                    break;
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }));
+      }
+    } finally {
+      client.close();
     }
     return occupied;
   }
