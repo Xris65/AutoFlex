@@ -23,11 +23,37 @@ android {
         versionName = flutter.versionName
     }
 
+    val envKeystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
+    signingConfigs {
+        if (envKeystorePath != null) {
+            val keystoreFile = file(envKeystorePath)
+            val envKeystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+            val envKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+            val envKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+            if (!keystoreFile.exists()) {
+                error("KEYSTORE_PATH points to a missing file: ${keystoreFile.absolutePath}")
+            }
+            if (envKeystorePassword == null || envKeyAlias == null || envKeyPassword == null) {
+                error(
+                    "KEYSTORE_PATH is set, but KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD " +
+                        "must all be non-blank."
+                )
+            }
+
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = envKeystorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }
