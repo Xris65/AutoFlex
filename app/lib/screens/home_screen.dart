@@ -2,8 +2,6 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' as flutter_services;
-import 'package:http/http.dart' as http;
 import 'package:http/http.dart' as http;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:path_provider/path_provider.dart';
@@ -20,19 +18,30 @@ import '../storage_service.dart';
 import 'login_screen.dart';
 import 'setup_screen.dart';
 import 'optimization_screen.dart';
+import 'team_map_screen.dart';
 import '../main.dart'; // for themeNotifier
 import '../notification_service.dart';
+import '../models/colleague.dart';
+import '../models/booking_result.dart';
+import '../widgets/colleague_selection_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final StorageService? storageService;
+  final FlexApiService? apiService;
+
+  const HomeScreen({
+    super.key,
+    this.storageService,
+    this.apiService,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final _storage = StorageService();
-  final _api = FlexApiService();
+  late final StorageService _storage = widget.storageService ?? StorageService();
+  late final FlexApiService _api = widget.apiService ?? FlexApiService();
 
   List<int> _selectedDays = [];
   String? _workspaceName;
@@ -45,7 +54,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _canExit = false;
 
   Map<String, int> _statsMap = {'manual': 0, 'auto': 0};
-  DateTime? _statsFirstUse;
 
 
   // Calendar State
@@ -160,6 +168,31 @@ class _HomeScreenState extends State<HomeScreen> {
     await _loadData();
   }
 
+  void _openTeamMap({DateTime? date}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TeamMapScreen(
+          initialDate: date ?? _focusedDay,
+          storageService: _storage,
+          apiService: _api,
+        ),
+      ),
+    );
+  }
+
+  void _openFavoritesManager() {
+    final todayStr = DateTime.now().toIso8601String().split('T').first;
+    showDialog(
+      context: context,
+      builder: (_) => ColleagueSelectionDialog(
+        date: todayStr,
+        storageService: _storage,
+        apiService: _api,
+        isManagementMode: true,
+      ),
+    );
+  }
+
   Future<void> _loadData() async {
     final days = await _storage.getDays();
     final name = await _storage.getWorkspaceName();
@@ -180,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final comp = await _storage.getCompactMode();
     final allTimeBooked = await _storage.getAllTimeBookedDates();
     final allTimeElsewhere = await _storage.getAllTimeElsewhereDates();
+    final delegated = await _storage.getDelegatedBookingsMap();
     
     if (mounted) {
       setState(() {
@@ -189,6 +223,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _bookedDates = booked.toSet();
         _ignoredDates = ignored.toSet();
         _bookedElsewhereMap = {for (var d in elsewhere) d: "Ailleurs"};
+        _delegatedBookingsMap = delegated;
         _allTimeBookedDates = allTimeBooked.toSet();
         _allTimeElsewhereDates = allTimeElsewhere.toSet();
         _automationEnabled = autoEnabled;
@@ -341,7 +376,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final token = await _api.refreshMyToken();
     if (!mounted) return;
     if (token == null) {
-      _logout();
+      _showTopToast('Impossible d\'actualiser la session. Veuillez vérifier votre connexion.', isError: true);
       return;
     }
     final didChange = await Navigator.of(context).push<bool>(
@@ -367,10 +402,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _logout() async {
-    await _storage.clearAll();
+    await _storage.clearTokens();
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
+    Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
     );
   }
 
@@ -684,6 +720,70 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           );
                         }
+                      ),
+                      const SizedBox(height: 12),
+                      Card(
+                        elevation: 0,
+                        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.2)),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _openTeamMap(date: DateTime.now()),
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Icon(Icons.people_outline, color: Colors.amber, size: 24),
+                                SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Plan d\'équipe', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                      Text('Voir où sont assis vos collègues aujourd\'hui', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.chevron_right, color: Colors.grey),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Card(
+                        elevation: 0,
+                        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.2)),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: _openFavoritesManager,
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Icon(Icons.star_rounded, color: Colors.amber, size: 24),
+                                SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Mes collègues favoris', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                      Text('Rechercher et gérer vos collègues favoris', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.chevron_right, color: Colors.grey),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 24),
                       Column(
@@ -1143,10 +1243,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('Mon Calendrier', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      IconButton(
-                        icon: const Icon(Icons.sync),
-                        tooltip: 'Synchroniser avec AutoFlex',
-                        onPressed: _syncCalendar,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.star_rounded, color: Colors.amber),
+                            tooltip: 'Mes collègues favoris',
+                            onPressed: _openFavoritesManager,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.map_outlined),
+                            tooltip: 'Plan d\'équipe (Où sont mes collègues ?)',
+                            onPressed: () => _openTeamMap(date: _focusedDay),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.sync),
+                            tooltip: 'Synchroniser avec AutoFlex',
+                            onPressed: _syncCalendar,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1297,6 +1412,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (isIgnored) {
       bgColor = Colors.red.withValues(alpha: isDark ? 0.6 : 0.8);
       textColor = Colors.white;
+      strikeThrough = true;
     } else if (isOccupiedByOthers) {
       bgColor = isDark ? Colors.grey.shade700 : Colors.grey.shade400;
       textColor = isDark ? Colors.grey.shade200 : Colors.white;
@@ -1403,9 +1519,9 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _isCalendarBusy = true);
     try {
       if (source == 'Délégué') {
-         final success = await _cancelDelegationAction(dateStr);
-         setState(() => _isCalendarBusy = false);
-         return;
+        await _cancelDelegationAction(dateStr);
+        setState(() => _isCalendarBusy = false);
+        return;
       }
       
       final token = await _api.refreshMyToken();
@@ -1468,6 +1584,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (_ignoredDates.contains(dateStr) || _bookedDates.contains(dateStr)) continue;
 
+        // Hotfix 6 Pre-flight Conflict Guards:
+        // 1. Skip if user already has an active reservation elsewhere on that date
+        if (_bookedElsewhereMap.containsKey(dateStr)) {
+          debugPrint("📍 User already booked elsewhere on $dateStr, skipping automation.");
+          continue;
+        }
+
+        // 2. Skip if user's target desk is already occupied by someone else on that date
+        if (_occupiedByOthers.containsKey(dateStr)) {
+          debugPrint("🔒 Target desk occupied by ${_occupiedByOthers[dateStr]} on $dateStr, skipping automation.");
+          continue;
+        }
+
         // If not ignored/booked and it's either already requested or a valid automation day
         if (_requestedDates.contains(dateStr) || _selectedDays.contains(targetDate.weekday)) {
           final success = await _api.reserveWorkspace(dateStr, token, workspaceId);
@@ -1500,12 +1629,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
 
   Future<void> _refreshStats() async {
-    await _storage.recordFirstUse();
-    final firstUse = await _storage.getFirstUse();
     final stats = await _storage.getBookingStats();
     if (mounted) {
       setState(() {
-        _statsFirstUse = firstUse;
         _statsMap = stats;
       });
     }
@@ -1686,7 +1812,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final isIgnored = _ignoredDates.contains(dateStr) && _showAllReservations;
       final isElsewhere = _bookedElsewhereMap.containsKey(dateStr) && _showAllReservations;
       final isDelegated = _delegatedBookingsMap.containsKey(dateStr) && _showDelegatedReservations;
-      final isOccupiedByOthers = !isBooked && !isElsewhere && !isDelegated && _occupiedByOthers.containsKey(dateStr);
+      final bool deskOccupiedByThirdParty = _occupiedByOthers.containsKey(dateStr);
       final differenceInDays = day.difference(today).inDays;
     final isBookableNow = differenceInDays <= 13;
 
@@ -1719,7 +1845,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTap: () => Navigator.pop(context, 'cancel_delegation'),
                       ),
               if (!isBooked && !isRequested)
-                if (isWeekendAndHidden)
+                if (deskOccupiedByThirdParty)
+                  ListTile(
+                    leading: const Icon(Icons.person_off, color: Colors.grey),
+                    title: const Text('Place indisponible', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
+                    subtitle: Text("Réservé par ${_occupiedByOthers[dateStr]}.", style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                  )
+                else if (isWeekendAndHidden)
                   const ListTile(
                     leading: Icon(Icons.weekend, color: Colors.grey),
                     title: Text('Les nouvelles réservations le week-end sont désactivées.', style: TextStyle(color: Colors.grey, fontSize: 12)),
@@ -1730,12 +1862,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     title: Text('Libérer mon autre bureau (${_bookedElsewhereMap[dateStr] ?? "Ailleurs"})', style: TextStyle(color: Colors.orange.shade900, fontSize: 13, fontWeight: FontWeight.bold)),
                     subtitle: const Text("Annule la réservation que vous avez faite sur cet autre bureau ce jour-là.", style: TextStyle(fontSize: 11)),
                     onTap: () => Navigator.pop(context, 'cancel_elsewhere'),
-                  )
-                else if (isOccupiedByOthers)
-                  ListTile(
-                    leading: const Icon(Icons.person_off, color: Colors.grey),
-                    title: const Text('Place indisponible', style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold)),
-                    subtitle: Text("Réservé par ${_occupiedByOthers[dateStr]}.", style: const TextStyle(color: Colors.grey, fontSize: 11)),
                   )
                 else if (isDelegatedOnMyDesk)
                   const SizedBox.shrink()
@@ -1749,6 +1875,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     title: Text(isBookableNow ? 'Réserver ce jour' : 'Programmer (En attente)'),
                     onTap: () => Navigator.pop(context, 'reserve'),
                   ),
+              if (!isBooked && !isDelegated && !deskOccupiedByThirdParty && !isWeekendAndHidden && isBookableNow)
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.purple.shade900.withValues(alpha: 0.4)
+                          : Colors.purple.shade50,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.group_add_outlined,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.purple.shade300
+                          : Colors.purple.shade800,
+                    ),
+                  ),
+                  title: const Text('Réserver pour un collègue', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Sélectionner parmi vos favoris ou rechercher'),
+                  onTap: () => Navigator.pop(context, 'reserve_for_colleague'),
+                ),
               if (isBooked || isRequested)
                 ListTile(
                   leading: const Icon(Icons.cancel_outlined, color: Colors.red),
@@ -1775,6 +1922,74 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (action == null) return;
+
+    if (action == 'reserve_for_colleague') {
+      if (!mounted) return;
+      final colleague = await showDialog<Colleague>(
+        context: context,
+        builder: (context) => ColleagueSelectionDialog(
+          date: dateStr,
+          deskName: _workspaceName,
+          apiService: _api,
+          storageService: _storage,
+        ),
+      );
+
+      if (colleague != null) {
+        setState(() {
+          _isCalendarBusy = true;
+          _focusedDay = day;
+        });
+
+        try {
+          final token = await _api.refreshMyToken();
+          final workspaceId = await _storage.getWorkspaceId();
+          if (token != null && workspaceId != null) {
+            final result = await _api.reserveWorkspaceForColleague(
+              date: dateStr,
+              token: token,
+              workspaceId: workspaceId,
+              colleagueId: colleague.id,
+              colleagueName: colleague.name,
+              colleagueEmail: colleague.email,
+            );
+
+            if (result.status == BookingStatus.unauthorized) {
+              if (mounted) {
+                _showTopToast('Session expirée. Veuillez vous reconnecter.', isError: true);
+                _logout();
+              }
+            } else if (result.isSuccess) {
+              final eventId = result.eventId ?? '';
+              _delegatedBookingsMap[dateStr] =
+                  '$workspaceId|${colleague.name}|${_workspaceName ?? ""}|$eventId|${colleague.id}';
+              await _storage.saveDelegatedBookingsMap(_delegatedBookingsMap);
+              _requestedDates.remove(dateStr);
+              await _storage.saveRequestedDates(_requestedDates.toList());
+              setState(() {});
+              if (mounted) {
+                _showTopToast(result.getLocalizedMessage(colleague.name), isSuccess: true);
+              }
+            } else {
+              if (mounted) {
+                _showTopToast(result.getLocalizedMessage(colleague.name), isError: true);
+              }
+            }
+          } else {
+            if (mounted) {
+              _showTopToast('Action impossible : serveur temporairement indisponible.', isError: true);
+            }
+          }
+        } catch (e) {
+          if (mounted) {
+            _showTopToast('Erreur lors de la réservation : $e', isError: true);
+          }
+        } finally {
+          if (mounted) setState(() => _isCalendarBusy = false);
+        }
+      }
+      return;
+    }
 
     setState(() {
       _isCalendarBusy = true;
@@ -1811,6 +2026,10 @@ class _HomeScreenState extends State<HomeScreen> {
               if (mounted) _showTopToast('Place réservée pour le $dateStr', isSuccess: true);
             } else {
               if (mounted) _showTopToast('Ce bureau n\'est plus disponible à cette date', isError: true);
+            }
+          } else if (accessToken == null) {
+            if (mounted) {
+              _showTopToast('Action impossible : serveur temporairement indisponible.', isError: true);
             }
           }
         }
@@ -1892,49 +2111,31 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildStatsTab() {
     final manualCount = _statsMap['manual'] ?? 0;
     final autoCount = _statsMap['auto'] ?? 0;
-    
-    // Combine historical upcoming + past from AutoFlex
-    final Set<String> allBookingsSet = {};
-    allBookingsSet.addAll(_allTimeBookedDates.map((d) => d.split('T')[0]));
-    allBookingsSet.addAll(_allTimeElsewhereDates.map((d) => d.split('T')[0]));
-    
-    final List<String> allBookings = allBookingsSet.toList();
-    
-    // 3. Jour Favori
-    final Map<int, int> dayCounts = {};
-    for (var dateStr in allBookings) {
-      try {
-        final d = DateTime.parse(dateStr);
-        dayCounts[d.weekday] = (dayCounts[d.weekday] ?? 0) + 1;
-      } catch (_) {}
-    }
-    
-    String favDayStr = "Aucun";
-    String favDayPct = "0%";
-    if (dayCounts.isNotEmpty) {
-      final favDay = dayCounts.entries.reduce((a, b) => a.value > b.value ? a : b);
-      final weekdays = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
-      favDayStr = weekdays[favDay.key - 1];
-      final pct = (favDay.value / allBookings.length * 100).round();
-      favDayPct = "$pct%";
-    }
 
-    // 4. Moyenne de Présentiel
-    int avgPerMonth = 0;
-    if (_statsFirstUse != null && allBookings.isNotEmpty) {
-      final daysDiff = DateTime.now().difference(_statsFirstUse!).inDays;
-      final months = (daysDiff / 30).ceil() < 1 ? 1 : (daysDiff / 30).ceil();
-      avgPerMonth = (allBookings.length / months).round();
-    }
+    // Real upcoming bookings from active API state (today and future)
+    final todayStr = DateTime.now().toIso8601String().split('T').first;
+    final upcomingHere = _bookedDates.where((d) => d.compareTo(todayStr) >= 0).toSet();
+    final upcomingElsewhere = _bookedElsewhereMap.keys.where((d) => d.compareTo(todayStr) >= 0).toSet();
+    final totalUpcoming = upcomingHere.length + upcomingElsewhere.length;
 
-    // 5. Taux de fidélité à la place
-    final bookedCount = _allTimeBookedDates.length;
-    final elsewhereCount = _allTimeElsewhereDates.length;
-    final fidelity = (bookedCount + elsewhereCount) > 0 
-        ? ((bookedCount / (bookedCount + elsewhereCount)) * 100).round()
+    // Favorite desk loyalty ratio based on active upcoming bookings
+    final int favLoyaltyRatio = totalUpcoming > 0
+        ? ((upcomingHere.length / totalUpcoming) * 100).round()
         : 100;
-        
-    
+
+    // Configured attendance rhythm (selected days per week)
+    final sortedDays = List<int>.from(_selectedDays)..sort();
+    final rhythmDaysStr = sortedDays
+        .map((d) => _weekDays[d] ?? '')
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+    final rhythmValue = _selectedDays.isEmpty
+        ? 'Non configuré'
+        : '${_selectedDays.length} jour${_selectedDays.length > 1 ? 's' : ''} / sem.';
+    final rhythmSubtitle = _selectedDays.isEmpty
+        ? 'Définissez vos jours dans l\'onglet Automate'
+        : rhythmDaysStr;
+
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
@@ -1945,15 +2146,22 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: 8),
         Text(
           'L\'impact de l\'automatisation sur votre quotidien',
-          style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
+          style: TextStyle(
+            fontSize: 14,
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+          ),
         ),
         const SizedBox(height: 24),
-        
+
         // Grid de stats
         Center(
           child: Text(
             'Cliquez sur une carte pour plus de détails',
-            style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
+            style: TextStyle(
+              fontSize: 12,
+              fontStyle: FontStyle.italic,
+              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -1963,46 +2171,59 @@ class _HomeScreenState extends State<HomeScreen> {
           crossAxisCount: 2,
           mainAxisSpacing: 16,
           crossAxisSpacing: 16,
-          childAspectRatio: 1.0,
+          childAspectRatio: 0.80,
           children: [
+            // Card 1: Upcoming bookings count
             _buildStatCard(
-              title: 'Réservations Automatiques',
+              title: 'Réservations à venir',
+              value: '$totalUpcoming',
+              subtitle: totalUpcoming > 0
+                  ? '${upcomingHere.length} sur bureau favori'
+                  : 'Aucune réservation',
+              icon: Icons.event_available_rounded,
+              color: Colors.blue,
+              tooltip: 'Nombre total de réservations confirmées à venir (aujourd\'hui et 14 prochains jours) issues de AutoFlex.',
+            ),
+            // Card 2: Favorite desk loyalty ratio
+            _buildStatCard(
+              title: 'Taux Bureau Favori',
+              value: totalUpcoming > 0 ? '$favLoyaltyRatio%' : '-',
+              subtitle: totalUpcoming > 0
+                  ? '${upcomingHere.length} sur $totalUpcoming à venir'
+                  : 'Aucune réservation',
+              icon: Icons.star_rounded,
+              color: Colors.green,
+              tooltip: 'Pourcentage de vos réservations à venir effectuées sur votre bureau habituel${_workspaceName != null ? ' ($_workspaceName)' : ''}.',
+            ),
+            // Card 3: Automated bookings count
+            _buildStatCard(
+              title: 'Automatisées',
               value: '$autoCount',
+              subtitle: autoCount > 0 ? '$autoCount via automate' : 'Par AutoFlex',
               icon: Icons.auto_awesome,
               color: Theme.of(context).colorScheme.primary,
-              tooltip: 'Réservations réalisées automatiquement par l\'application via l\'automate.',
+              tooltip: 'Nombre total de réservations créées automatiquement par l\'automate en tâche de fond sur cet appareil.',
             ),
+            // Card 4: Manual bookings count
             _buildStatCard(
-              title: 'Réservations Manuelles',
+              title: 'Manuelles',
               value: '$manualCount',
+              subtitle: manualCount > 0 ? '$manualCount en un clic' : 'En un clic',
               icon: Icons.touch_app_rounded,
               color: Colors.orange,
-              tooltip: 'Réservations effectuées en un clic depuis l\'application.',
-            ),
-            _buildStatCard(
-              title: 'Moyenne de Présentiel',
-              value: '$avgPerMonth jrs/mois',
-              icon: Icons.business_center_rounded,
-              color: Colors.blue,
-              tooltip: 'Moyenne calculée sur vos réservations actuelles et historiques.',
-            ),
-            _buildStatCard(
-              title: 'Fidélité au bureau sélectionné',
-              value: '$fidelity%',
-              icon: Icons.location_on_rounded,
-              color: Colors.green,
-              tooltip: 'Pourcentage de fois où vous réservez votre place favorite plutôt qu\'une autre place.',
+              tooltip: 'Nombre total de réservations créées manuellement en un clic depuis l\'application sur cet appareil.',
             ),
           ],
         ),
         const SizedBox(height: 16),
+        // Bottom Summary Banner: Configured attendance rhythm
         _buildStatCard(
-          title: 'Jour Favori',
-          value: favDayStr,
-          subtitle: '($favDayPct de tes venues)',
-          icon: Icons.today_rounded,
-          color: Colors.deepPurple,
-          tooltip: 'Le jour de la semaine où vous venez le plus souvent.',
+          title: 'Rythme de Présence Paramétré',
+          value: rhythmValue,
+          subtitle: rhythmSubtitle,
+          icon: Icons.schedule_rounded,
+          color: Colors.indigo,
+          tooltip: 'Rythme de présence configuré dans l\'application pour la réservation automatique de votre bureau.',
         ),
       ],
     );
@@ -2013,7 +2234,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return GestureDetector(
       onTap: tooltip != null ? () => _showStatInfo(context, title, tooltip, icon, color) : null,
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
           borderRadius: BorderRadius.circular(20),
@@ -2021,22 +2242,26 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 32),
-            const SizedBox(height: 8),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              textAlign: TextAlign.center,
-            ),
+            Icon(icon, color: color, size: 28),
             const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: 2),
             Text(
               title,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.8)),
             ),
             if (subtitle != null) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                 subtitle,
                 textAlign: TextAlign.center,
@@ -2357,6 +2582,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
+              const Divider(height: 1),
+              ValueListenableBuilder<double>(
+                valueListenable: uiScaleNotifier,
+                builder: (context, currentScale, _) {
+                  double selectedValue = 1.0;
+                  if ((currentScale - 0.85).abs() < 0.01) {
+                    selectedValue = 0.85;
+                  } else if ((currentScale - 1.15).abs() < 0.01) {
+                    selectedValue = 1.15;
+                  }
+                  return ListTile(
+                    title: const Text('Taille de l\'interface'),
+                    leading: const Icon(Icons.format_size_rounded),
+                    trailing: _buildStyledDropdown<double>(
+                      value: selectedValue,
+                      onChanged: (val) {
+                        if (val != null) {
+                          uiScaleNotifier.value = val;
+                          _storage.saveUiScale(val);
+                        }
+                      },
+                      items: const [
+                        DropdownMenuItem(value: 0.85, child: Text('Réduite (85%)')),
+                        DropdownMenuItem(value: 1.0, child: Text('Normale (100%)')),
+                        DropdownMenuItem(value: 1.15, child: Text('Agrandie (115%)')),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ],
           ),
         ),
@@ -2621,7 +2876,6 @@ class _DownloadDialogState extends State<DownloadDialog> {
   double _progress = 0.0;
   String _downloaded = "0 MB";
   String _total = "0 MB";
-  bool _isDownloading = true;
 
   @override
   void initState() {
@@ -2658,7 +2912,6 @@ class _DownloadDialogState extends State<DownloadDialog> {
         onDone: () async {
           await sink.close();
           if (!mounted) return;
-          setState(() { _isDownloading = false; });
           Navigator.pop(context);
           
           final result = await OpenFilex.open(file.path);

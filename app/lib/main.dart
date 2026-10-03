@@ -6,16 +6,30 @@ import 'background_task.dart';
 import 'storage_service.dart';
 import 'notification_service.dart';
 import 'screens/home_screen.dart';
+import 'screens/login_screen.dart';
+import 'api_service.dart';
 
 import 'package:google_fonts/google_fonts.dart';
+
+// Global root navigator key for global redirection (e.g. session expiration)
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 // Global theme notifiers
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.system);
 final ValueNotifier<int> themeColorNotifier = ValueNotifier(0);
 final ValueNotifier<int> fontNotifier = ValueNotifier(0);
+final ValueNotifier<double> uiScaleNotifier = ValueNotifier<double>(1.0);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  
+  // Register global session expiration handler
+  FlexApiService.onSessionExpired = () {
+    rootNavigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+  };
   
   await NotificationService().init();
 
@@ -56,6 +70,9 @@ void main() async {
   final fontIndex = await StorageService().getFontFamilyIndex();
   fontNotifier.value = fontIndex;
 
+  final scaleVal = await StorageService().getUiScale();
+  uiScaleNotifier.value = scaleVal;
+
   runApp(const MyApp());
 }
 
@@ -83,12 +100,24 @@ class MyApp extends StatelessWidget {
                   default: getFontTheme = GoogleFonts.robotoTextTheme; break; // Classique
                 }
 
-                return MaterialApp(
-                  title: 'AutoFlex',
-                  themeMode: mode,
-                  scrollBehavior: const MaterialScrollBehavior().copyWith(
-                    dragDevices: {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.trackpad},
-                  ),
+                return ValueListenableBuilder<double>(
+                  valueListenable: uiScaleNotifier,
+                  builder: (context, uiScale, _) {
+                    return MaterialApp(
+                      navigatorKey: rootNavigatorKey,
+                      title: 'AutoFlex',
+                      themeMode: mode,
+                      builder: (context, child) {
+                        final mediaQuery = MediaQuery.of(context);
+                        final targetScale = (mediaQuery.textScaler.scale(1.0) * uiScale).clamp(0.75, 1.35);
+                        return MediaQuery(
+                          data: mediaQuery.copyWith(textScaler: TextScaler.linear(targetScale)),
+                          child: child ?? const SizedBox.shrink(),
+                        );
+                      },
+                      scrollBehavior: const MaterialScrollBehavior().copyWith(
+                        dragDevices: {PointerDeviceKind.mouse, PointerDeviceKind.touch, PointerDeviceKind.stylus, PointerDeviceKind.trackpad},
+                      ),
                   theme: ThemeData(
                     colorScheme: ColorScheme.fromSeed(seedColor: seedColor),
                     useMaterial3: true,
@@ -127,5 +156,7 @@ class MyApp extends StatelessWidget {
         );
       },
     );
+  },
+);
   }
 }
