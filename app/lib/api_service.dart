@@ -41,7 +41,6 @@ class FlexApiService {
   void _checkAuthResponse(http.Response response) {
     if (response.statusCode == 401) {
       _cachedAccessToken = null;
-      handleSessionExpired();
     }
   }
 
@@ -115,7 +114,7 @@ class FlexApiService {
         }
       } else {
         debugPrint("❌ Token refresh failed ${response.statusCode}");
-        if (response.statusCode == 401) {
+        if (response.statusCode == 401 || response.statusCode == 400 || response.statusCode == 403) {
           _cachedAccessToken = null;
           await handleSessionExpired();
         }
@@ -928,7 +927,7 @@ class FlexApiService {
           colleagueEmail: colleagueEmail,
         );
       } else if (response.statusCode == 401) {
-        await handleSessionExpired();
+        _cachedAccessToken = null;
         return const BookingResult(
           status: BookingStatus.unauthorized,
           message: 'Session expirée. Reconnexion requise.',
