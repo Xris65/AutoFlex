@@ -1,103 +1,89 @@
-# Project: AutoFlex v1.4.0
+# Project: AutoFlex v1.6.0
 
 ## Architecture
-AutoFlex is a Flutter mobile application (Android / iOS) for automated and manual workspace desk reservations on AutoFlex (`api.my.roomz.io`).
-- **Presentation**: Flutter Material 3 UI (`lib/screens/`, `lib/widgets/`).
-- **Services**: `FlexApiService` for HTTP interaction with AutoFlex REST API; `StorageService` for local caching (`SharedPreferences`).
-- **Background Automation**: Android `Workmanager` background task runner.
-- **State & Event Flow**: Service-backed state in StatefulWidget controllers with cached persistence.
+AutoFlex is a multi-platform Flutter application (Android, Windows, Web) for desk booking and presence management.
+- **Presentation Layer**:
+  - `LoginScreen` (`app/lib/screens/login_screen.dart`): Authentication, Web Form with regex validation, email remembering.
+  - `HomeScreen` (`app/lib/screens/home_screen.dart`): Navigation bar, dynamic tab rendering (Home, Calendar, Automate, Stats, Settings), multi-platform auto-updates.
+  - `TeamMapScreen` (`app/lib/screens/team_map_screen.dart`): 2D interactive floor plan view, date navigation, presence filter panel, free desk booking & cancellation bottom sheets.
+  - `WorkspaceMapViewer` (`app/lib/widgets/workspace_map_viewer.dart`): Custom SVG/canvas floor rendering, `TransformationController` camera centering & zooming, desk tap dispatching.
+  - `OccupantDetailsSheet` (`app/lib/widgets/occupant_details_sheet.dart`): Colleague detail card, favorite toggle, own-desk booking cancellation button.
+- **Service Layer**:
+  - `StorageService` (`app/lib/storage_service.dart`): Local persistence via `SharedPreferences` and `FlutterSecureStorage`, preserving remembered email across `clearAllData()` / `clearTokens()`.
+  - `ApiService` (`app/lib/api_service.dart`): Direct and delegated booking API endpoints, oauth-helper worker calls.
 
 ## Feature Inventory
 | # | Feature | Description | Milestone | Source |
 |---|---------|-------------|-----------|--------|
-| F0 | Git Branch `version-1.4.0` & Baseline Sanity | Create and checkout branch `version-1.4.0`, fix outdated template test `widget_test.dart`, verify baseline `flutter test` | M0 | ORIGINAL_REQUEST §Contrainte Git |
-| F1 | R1 booking API Spike Test | Automated test/script querying booking API for past reservation history, proving lack of historical query support | M1 | ORIGINAL_REQUEST §R1 |
-| F2 | R1 Statistics Clean UI | Cleanly refactor Stats tab to display real, coherent metrics (upcoming bookings, auto/manual counters, desk loyalty rate, rhythm) | M1 | ORIGINAL_REQUEST §R1 |
-| F3 | R2 Colleague Domain Model & Favorites Service | Add `Colleague` model, favorites persistence in `StorageService`, and `getFavorites` / directory search in `FlexApiService` | M2 | ORIGINAL_REQUEST §R2 |
-| F4 | R2 Colleague Reservation API & Error Handling | `reserveWorkspaceForColleague` with typed `BookingResult`, parsing HTTP 409 conflicts & error reasons | M2 | ORIGINAL_REQUEST §R2 |
-| F5 | R2 Calendar Day Tap Colleague Popup & Search | Modal popup from Calendar day tap with search bar, favorites selector, and purple delegation display on calendar | M2 | ORIGINAL_REQUEST §R2 |
-| F6 | R3 Occupancy & Favorites Cross-Referencing | Fetch floor occupancy via `POST /floors/{floorId}/workspaces/calendars` and match seated users with favorites | M3 | ORIGINAL_REQUEST §R3 |
-| F7 | R3 2D Map Visual Markings | Render distinctive visual markings (amber/gold color, star badge) on desks occupied by favorite colleagues | M3 | ORIGINAL_REQUEST §R3 |
-| F8 | R3 Desk Click Colleague Identity | Click on marked desk displays colleague identity (name, desk name, room) in tooltip or modal bottom sheet | M3 | ORIGINAL_REQUEST §R3 |
-| F9 | R3 Room Focus & Filtering | Room filter chips to focus camera / zoom into rooms where favorite colleagues are seated | M3 | ORIGINAL_REQUEST §R3 |
-| F10 | E2E Opaque-Box Test Suite (Tiers 1-4) | Comprehensive requirement-driven opaque-box test suite published via `TEST_READY.md` | M4 | System Specification |
-| F11 | Adversarial Coverage Hardening (Tier 5) | White-box stress-testing, boundary edge cases, and code coverage audit | M4 | System Specification |
+| 1 | R1.1 Web Form & TextFormField | Replace simple TextFields with Form & GlobalKey<FormState> in LoginScreen for Web | M1 | ORIGINAL_REQUEST §R1 |
+| 2 | R1.2 Strict Email Regex Validation | Enforce non-empty, trimmed, regex `^[^\s@]+@[^\s@]+\.[^\s@]+$` with explicit error message | M1 | ORIGINAL_REQUEST §R1 |
+| 3 | R1.3 Password Min-Length Validation | Enforce non-empty, min 6 characters with error message under password field | M1 | ORIGINAL_REQUEST §R1 |
+| 4 | R1.4 Network Call Blocking | Prevent any call to `_api.login()` or Cloudflare Worker if form validation fails | M1 | ORIGINAL_REQUEST §R1 |
+| 5 | R1.5 Remember My Email Option | Checkbox "Se souvenir de mon email" (default true), persist in StorageService, preserve on logout if checked, erase if unchecked | M1 | ORIGINAL_REQUEST §R1 |
+| 6 | R2.1 Web Auto-Update Disable | Skip `_checkUpdatesOnStartup()` on Web (`kIsWeb`) | M2 | ORIGINAL_REQUEST §R2 |
+| 7 | R2.2 Windows Auto-Update Target | Find asset ending in `.zip` (or html_url fallback) and launch via `launchUrl(..., mode: LaunchMode.externalApplication)` on Windows | M2 | ORIGINAL_REQUEST §R2 |
+| 8 | R2.3 Android Auto-Update Target | Target asset ending in `.apk` on Android using `DownloadDialog` + `OpenFilex` | M2 | ORIGINAL_REQUEST §R2 |
+| 9 | R3.1 Web Stats Banner Clean-up | Hide or adapt "Rythme de Présence Paramétré" banner on Web when `_selectedDays` is empty, avoiding mention of hidden Automate tab | M2 | ORIGINAL_REQUEST §R3 |
+| 10 | R3.2 Settings Tab Index Fix | Deterministic `_currentIndex` calculation when toggling Automate and Stats switches, preventing RangeError / tab shift | M2 | ORIGINAL_REQUEST §R3 |
+| 11 | R4.1 Free Desk Tap & BottomSheet | Wire `WorkspaceMapViewer.onSelected`, open bottom sheet displaying desk, room, and date info | M3 | ORIGINAL_REQUEST §R4 |
+| 12 | R4.2 Booking Date Guard | Show non-availability message if date is in the past or beyond J+13 | M3 | ORIGINAL_REQUEST §R4 |
+| 13 | R4.3 Reserve For Me (Direct) | Reserve workspace without overriding default favorite desk, update local state and refresh floor occupancy | M3 | ORIGINAL_REQUEST §R4 |
+| 14 | R4.4 Reserve For Colleague (Delegated) | Open `ColleagueSelectionDialog`, call `reserveWorkspaceForColleague`, persist delegation, refresh occupancy | M3 | ORIGINAL_REQUEST §R4 |
+| 15 | R4.5 Cancel Own Reservation from Map | Show "Libérer ma place" button in `OccupantDetailsSheet` when `occupant.isMe == true`, call cancellation API and refresh map | M3 | ORIGINAL_REQUEST §R4 |
+| 16 | R5.1 Desk Camera Centering & Zoom | Implement camera focus on desk coordinates via `TransformationController` in `WorkspaceMapViewer` | M3 | ORIGINAL_REQUEST §R5 |
+| 17 | R5.2 Colleagues Search & Filter | Add search field in "Collègues présents" panel in `TeamMapScreen` filtering by name or room | M3 | ORIGINAL_REQUEST §R5 |
+| 18 | R5.3 Colleague Tap to Camera Focus | Tapping a colleague focuses/zooms the camera on their desk and opens their `OccupantDetailsSheet` | M3 | ORIGINAL_REQUEST §R5 |
+| 19 | R6.1 Version Bump 1.5.2 | Update `version: 1.5.2` in `app/pubspec.yaml` | M4 | ORIGINAL_REQUEST §R6 |
+| 20 | R6.2 CHANGELOG 1.5.2 Entry | Add `## [1.5.2] - 2026-10-11` entry at top of root `CHANGELOG.md` | M4 | ORIGINAL_REQUEST §R6 |
+| 21 | R6.3 Static Analysis Clean-up | Resolve existing linter issues in `lib/` and `test/` to achieve `flutter analyze` exit 0 (No issues found!) | M4 | ORIGINAL_REQUEST §R6 |
+| 22 | R6.4 Test Suite & 100% Pass Rate | Add/update comprehensive unit & widget tests covering R1-R5, ensure `flutter test` passes 100% | M5 | ORIGINAL_REQUEST §R6 |
+| 23 | R6.5 Strict Git Conformance | Work strictly on local branch `version-1.5.2`, 0 remote pushes, no changes to main/develop | M4 | ORIGINAL_REQUEST §R6 |
 
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| M0 | Git Branch Setup & Baseline Sanity | Create & checkout `version-1.4.0`, fix obsolete default `widget_test.dart`, verify baseline build | none | DONE |
-| M1 | R1 Statistics Spike & Clean UI | Automated API spike test (`spike_api_history_test.dart`) + clean coherent stats tab in `home_screen.dart` | M0 | PLANNED |
-| M2 | R2 Colleague Reservation Flow | Colleague model, API reservation delegation, error handling (409 conflict), Calendar day popup & search | M0 | PLANNED |
-| M3 | R3 "Où est mon équipe ?" (2D Plan) | Occupancy data fetching, visual markings on 2D map, click identity popup, room filtering chips | M0, M2 | PLANNED |
-| M4 | Final Milestone: E2E Test Suite & Adversarial Hardening | Phase 1: Pass 100% E2E tests (Tiers 1-4). Phase 2: Adversarial coverage hardening (Tier 5) | M1, M2, M3 | PLANNED |
+| M1 | Web Login Form & Email Remember | R1.1, R1.2, R1.3, R1.4, R1.5 | None | DONE |
+| M2 | Multi-Platform Update & Web Stats/Settings | R2.1, R2.2, R2.3, R3.1, R3.2 | None | DONE |
+| M3 | 2D Team Map Booking, Cancel, Focus & Search | R4.1–R4.5, R5.1–R5.3 | None | DONE |
+| M4 | Version 1.5.2, CHANGELOG & Linter Clean-up | R6.1, R6.2, R6.3, R6.5 | M1, M2, M3 | DONE |
+| M5 | Comprehensive Testing Track & Verification Gate | R6.4 (Tiers 1-4 tests, Challenger & Auditor) | M1, M2, M3, M4 | DONE (Streamlined per user directive) |
 
 ## Interface Contracts
+### `app/lib/storage_service.dart` (M1)
+- `Future<void> saveRememberEmail(bool remember)`
+- `Future<bool> getRememberEmail()`
+- `Future<void> saveSavedEmail(String email)`
+- `Future<String?> getSavedEmail()`
+- `Future<void> clearAll()` / `clearAllData()`: Must preserve `saved_email` and `remember_email` if `remember_email == true`; if `false`, remove both.
 
-### 1. Colleague Domain Model (`app/lib/models/colleague.dart`)
-```dart
-class Colleague {
-  final String id;
-  final String name;
-  final String email;
-  final bool isFavorite;
-  final String? deskName;
-  final String? roomName;
+### `app/lib/screens/login_screen.dart` (M1)
+- Form validation via `final _formKey = GlobalKey<FormState>()`.
+- Regex: `RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')`.
+- Password: min 6 chars.
 
-  Colleague({
-    required this.id,
-    required this.name,
-    required this.email,
-    this.isFavorite = false,
-    this.deskName,
-    this.roomName,
-  });
+### `app/lib/screens/home_screen.dart` (M2)
+- Updates check:
+  - If `kIsWeb`, return immediately.
+  - If Android (`Platform.isAndroid`), filter asset ending in `.apk`.
+  - If Windows (`Platform.isWindows`), filter asset ending in `.zip` or fallback `html_url`, call `launchUrl(..., mode: LaunchMode.externalApplication)`.
+- Tab indexing:
+  - `_currentIndex = 2 + (_showAutomation && !kIsWeb ? 1 : 0) + (_showStats ? 1 : 0)` when switches toggle.
 
-  Map<String, dynamic> toJson();
-  factory Colleague.fromJson(Map<String, dynamic> json);
-}
-```
-
-### 2. Booking Result (`app/lib/models/booking_result.dart`)
-```dart
-enum BookingStatus { success, conflictDesk, conflictColleague, invalidDate, networkError, unauthorized }
-
-class BookingResult {
-  final BookingStatus status;
-  final String message;
-  final String? eventId;
-
-  BookingResult({required this.status, required this.message, this.eventId});
-  bool get isSuccess => status == BookingStatus.success;
-}
-```
-
-### 3. FlexApiService Extensions (`app/lib/api_service.dart`)
-```dart
-Future<BookingResult> reserveWorkspaceForColleague({
-  required String date,
-  required String token,
-  required String workspaceId,
-  required String colleagueId,
-  String? colleagueName,
-});
-
-Future<List<Colleague>> getFavorites(String token);
-Future<List<Colleague>> searchColleagues(String token, String query);
-Future<Map<String, DeskOccupant>> getFloorOccupants(String token, String floorId, String date);
-```
-
-### 4. 2D Map Workspace Viewer Extensions (`app/lib/widgets/workspace_map_viewer.dart`)
-```dart
-// Additional parameters in WorkspaceMapViewer:
-final Set<String> favoriteWorkspaceIds;
-final Function(Map<String, dynamic> workspace, DeskOccupant occupant)? onOccupantTapped;
-final String? focusedRoomPrefix;
-```
+### `app/lib/widgets/workspace_map_viewer.dart` ↔ `app/lib/screens/team_map_screen.dart` (M3)
+- `WorkspaceMapViewer`:
+  - `final String? focusedWorkspaceId;` (or `void focusWorkspace(String workspaceId)`)
+  - Calculates desk center and applies `TransformationController` matrix with zoom factor ~1.8.
+  - `onSelected: (Workspace ws) => void` triggered when free desk tapped.
+- `OccupantDetailsSheet`:
+  - `final VoidCallback? onCancelMyBooking;`
+  - Shows "Libérer ma place" button when `occupant.isMe == true` and `onCancelMyBooking != null`.
 
 ## Code Layout
-- `app/lib/models/`: Domain models (`colleague.dart`, `booking_result.dart`, `desk_occupant.dart`).
-- `app/lib/services/`: Services or extensions to `api_service.dart`, `storage_service.dart`.
-- `app/lib/screens/`: Screen widgets (`home_screen.dart`, `team_map_screen.dart` or enhanced map widgets).
-- `app/lib/widgets/`: Reusable UI (`colleague_selection_dialog.dart`, `workspace_map_viewer.dart`).
-- `app/test/`: Unit, widget, and E2E tests (`spike_api_history_test.dart`, `colleague_reservation_test.dart`, `team_map_test.dart`, `e2e_v140_test.dart`).
+- `app/lib/screens/login_screen.dart`: Owned exclusively by Milestone 1 Worker
+- `app/lib/storage_service.dart`: Owned exclusively by Milestone 1 Worker
+- `app/lib/screens/home_screen.dart`: Owned exclusively by Milestone 2 Worker
+- `app/lib/screens/team_map_screen.dart`: Owned exclusively by Milestone 3 Worker
+- `app/lib/widgets/workspace_map_viewer.dart`: Owned exclusively by Milestone 3 Worker
+- `app/lib/widgets/occupant_details_sheet.dart`: Owned exclusively by Milestone 3 Worker
+- `app/pubspec.yaml`, `CHANGELOG.md`, lint fixes in `app/lib/`: Owned by Milestone 4 Worker
+- `app/test/`: Owned by Milestone 5 Worker / Test Writer

@@ -2,6 +2,61 @@
 
 Toutes les modifications notables de ce projet seront documentées dans ce fichier.
 
+## [1.6.0] - 2026-10-11
+
+### Nouveautés & Améliorations
+- **Plan d'Équipe 2D & Réservation Intuitive** :
+  - Possibilité de réserver un bureau libre directement depuis le plan d'équipe 2D, pour soi-même ou pour un collègue par délégation.
+  - Garde de date bloquant les réservations passées ou au-delà de J+13 conformément aux règles de l'API.
+  - Action immédiate « Libérer ma place » dans la fiche de détails d'occupant pour annuler sa propre réservation directement depuis la carte.
+  - Centrage et zoom automatique fluide de la caméra sur le poste de travail sélectionné ou recherché.
+  - Bouton de rafraîchissement manuel avec indicateur en rotation dans la barre d'action supérieure et overlay plein écran de chargement lors des opérations asynchrones.
+- **Sélection Intelligente & Persistance des Collègues** :
+  - Boîte de dialogue de sélection de collègue (`ColleagueSelectionDialog`) avec détection proactive des collègues déjà assis (« A déjà une place (Desk ...) ») et désactivation des clics pour éviter toute double réservation conflictuelle.
+  - Algorithme de fusion intelligent (`mergeFavoriteColleagues`) préservant l'intégrité des collègues externes locaux lors de la synchronisation avec l'annuaire distant.
+  - Mémorisation sécurisée de l'adresse email de connexion avec conservation lors de la déconnexion si l'option « Se souvenir de mon email » est active.
+- **Programmation en Attente & Cartes d'Accueil Synchronisées** :
+  - Persistance granulaire du bureau ciblé (`requested_workspaces` et `requested_workspace_names`) pour chaque date programmée en attente.
+  - Remplacement de l'action « Bloquer » par « Supprimer » sur les cartes d'accueil de réservation en attente, permettant une annulation limpide.
+  - Synchronisation bidirectionnelle instantanée entre les cartes de l'écran d'accueil, le calendrier et le service d'arrière-plan de l'automate.
+  - Priorité stricte donnée aux réservations réelles confirmées sur l'affichage des badges de présence.
+- **Navigation Flexible & Gestion des Week-ends** :
+  - Navigation jour par jour par flèches `<` et `>` continue sans sauter les samedis et dimanches, même lorsque l'affichage compact des week-ends est coché.
+  - Respect strict du paramètre utilisateur autorisant ou bloquant les réservations de poste les samedis et dimanches.
+- **Formulaire Web Renforcé & Multi-Plateforme** :
+  - Formulaire de connexion Web (`Form` et `TextFormField`) avec validation stricte par expression régulière de l'email et du mot de passe (minimum 6 caractères) bloquant tout appel réseau invalide.
+  - Détection multi-plateforme des mises à jour : téléchargement direct de l'archive ZIP portable sous Windows et désactivation complète du vérificateur sur le Web (`kIsWeb`).
+  - Calcul déterministe de l'index des onglets dans les paramètres évitant les décalages ou erreurs d'index hors limites (`RangeError`).
+
+### Correctifs & Robustesse
+- **Cohérence Web & Paramètres** : Masquage automatique de la bannière de rythme de présence sur le Web en l'absence de rythme configuré, éliminant les références à l'onglet Automate non disponible sur navigateur.
+- **Qualité de Code & Suite de Tests Automatisée** : Zéro avertissement d'analyse statique (`flutter analyze`), prise en charge robuste des environnements de test headless VM sous Windows, et suite de tests unitaires et d'intégration validée à 100%.
+
+## [1.5.1] - 2026-10-10
+
+### Nouveautés
+- **Connexion Web Directe** : Possibilité de se connecter directement sur la version Web (ordinateur, iPhone, iPad) avec son email et son mot de passe secondaire espace de travail via un nouveau Worker d'authentification PKCE dédié, sans déconnecter la session PC ou Android existante.
+- **Chiffrement de Bout en Bout (AES-256)** : Les identifiants envoyés depuis la version Web vers le Worker sont désormais sur-chiffrés en AES-256-CBC avec un vecteur d'initialisation aléatoire et une protection anti-rejeu (timestamp de 5 minutes).
+- **QR Code Universel & Mode Passe-Plat** : Le bouton de couplage QR Code est désormais accessible aussi bien sur la version Web que dès l'écran de configuration initiale (`SetupScreen`), permettant d'utiliser un PC comme simple passe-plat sans avoir à configurer de bureau au préalable.
+
+### Correctifs & UX
+- **Déconnexion à l'Initialisation** : Ajout du bouton de déconnexion en haut à droite de l'écran de configuration initiale (`SetupScreen`) afin de pouvoir changer de compte à tout moment.
+- **Redirection Intelligente post-QR Code** : Scanner un QR Code généré sans bureau pré-sélectionné ouvre désormais automatiquement l'assistant de configuration (`SetupScreen`) sur l'appareil cible.
+- **Optimisation CI/CD** : Retrait de la compilation iOS inutilisée du workflow de Release GitHub Actions pour diviser par 4 le temps de génération des versions.
+
+## [1.5.0] - 2026-10-08
+
+### Nouveautés
+- **Web & PC Sync** : Support de la version Web (AutoFlex Web) avec un système de couplage par QR Code ultra-rapide depuis l'application PC.
+- **Multi-Plateforme** : Unification de l'interface pour supporter simultanément Android, Windows et Web.
+- **CI/CD** : Déploiement automatique dual (PROD et RECETTE) sur GitHub Pages selon la branche Git.
+- **Portable Windows** : Génération automatique d'une archive .zip sans installation pour Windows à chaque Release.
+
+### Correctifs
+- **Sécurité des Tokens** : Sécurisation du flux de transfert des tokens (Kamikaze) pour éviter la révocation de session par l'IDP de AutoFlex lors d'un conflit Web/PC.
+- **Favoris Web/Mobile** : Correction d'un bug majeur empêchant les collègues favoris d'apparaître sur le plan 2D au premier démarrage.
+- **Routeur Web** : Nettoyage physique de l'URL via l'API History HTML5 pour empêcher la réutilisation de vieux tokens ou des boucles de déconnexion infinies.
+
 ## [1.4.2] - 2026-10-06
 
 ### Correctifs (Hotfix)
@@ -65,7 +120,7 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 - **Autostart** : Popup de validation manuelle ajoutée après l'ouverture du menu système pour s'assurer que l'utilisateur a bien effectué l'action.
 
 ### Correctifs
-- **Autostart Xiaomi/Oppo/Huawei** : L'application parvient enfin à forcer l'ouverture du menu natif de démarrage automatique en contournant les restrictions de visibilité d'Android 11+.
+- **Autostart Xiaomi/Oppo/Huawei** : L'application parvient enfin à forcer l'ouverture du menu natif de démarrage automatique en contournant les restrictions de visibilités d'Android 11+.
 - **Plan 2D** : Blocage complet du défilement de la page (`Stepper`) lorsque le plan est affiché, empêchant les conflits tactiles et les sauts d'écran.
 - **Plan 2D** : Ajustement de la marge (padding) pour que la carte prenne tout l'espace disponible à gauche.
 
