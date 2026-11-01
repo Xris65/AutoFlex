@@ -6,18 +6,19 @@ import 'models/colleague.dart';
 import 'models/booking_result.dart';
 import 'models/desk_occupant.dart';
 import 'storage_service.dart';
+import 'offline_state_manager.dart';
 import 'token_crypto.dart';
 import 'utils/delegation_display_helper.dart';
 
 class FlexApiService {
   final StorageService _storage;
-  final http.Client? _customClient;
-
-  http.Client get _client => _customClient ?? http.Client();
+  final http.Client _client;
 
   FlexApiService({StorageService? storage, http.Client? client})
       : _storage = storage ?? StorageService(),
-        _customClient = client;
+        _client = client != null
+            ? (client is OfflineAwareHttpClient ? client : OfflineAwareHttpClient(client))
+            : OfflineAwareHttpClient();
 
   static String get _loginUrl => kIsWeb ? "https://login.roomz.io/connect/token" : "https://login.roomz.io/connect/token";
   static String get _apiBase => kIsWeb ? "https://api.my.roomz.io" : "https://api.my.roomz.io";
@@ -151,8 +152,11 @@ class FlexApiService {
     _checkAuthResponse(response);
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
-      if (data is List) return List<Map<String, dynamic>>.from(data);
-      return List<Map<String, dynamic>>.from(data['data'] ?? []);
+      if (data is List) {
+        return data.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      } else if (data is Map && data['data'] is List) {
+        return (data['data'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
     }
     debugPrint("❌ getSites ${response.statusCode}: ${response.body}");
     return [];
@@ -167,8 +171,11 @@ class FlexApiService {
     _checkAuthResponse(response);
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
-      if (data is List) return List<Map<String, dynamic>>.from(data);
-      return List<Map<String, dynamic>>.from(data['data'] ?? []);
+      if (data is List) {
+        return data.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      } else if (data is Map && data['data'] is List) {
+        return (data['data'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
     }
     debugPrint("❌ getFloors ${response.statusCode}: ${response.body}");
     return [];
@@ -196,10 +203,21 @@ class FlexApiService {
           final data = jsonDecode(response.body);
           lastApiKeys = "GET 200 /workspaces/all";
           
-          final list = data is List
-              ? List<Map<String, dynamic>>.from(data)
-              : List<Map<String, dynamic>>.from(
-                  data['data'] ?? data['workspaces'] ?? data['items'] ?? data['results'] ?? data['value'] ?? []);
+          final List rawList = data is List
+              ? data
+              : (data is Map
+                  ? (data['data'] as List? ??
+                      data['workspaces'] as List? ??
+                      data['items'] as List? ??
+                      data['results'] as List? ??
+                      data['value'] as List? ??
+                      [])
+                  : []);
+                  
+          final list = rawList
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
                   
           allWorkspaces.addAll(list);
           
@@ -251,8 +269,16 @@ class FlexApiService {
       _checkAuthResponse(response);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (data['features'] != null) {
-          return List<Map<String, dynamic>>.from(data['features']);
+        if (data is Map && data['features'] is List) {
+          return (data['features'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        } else if (data is List) {
+          return data
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
         }
       }
       debugPrint("❌ getFloorPlanData ${response.statusCode}: ${response.body}");
@@ -301,7 +327,16 @@ class FlexApiService {
   /// Returns a record with:
   ///   - `here`: dates booked at the given workspaceId
   ///   - `elsewhere`: dates booked at ANY other workspace (same user, different desk)
-  Future<({Set<String> here, Map<String, String> elsewhere, Map<String, String> delegated, String? myUserId})> getMyReservations(
+  ///   - `delegated`: map of delegated reservations
+  ///   - `myUserId`: current user ID
+  ///   - `allReservations`: map of all personal reservations with desk details: { date: { workspaceId: ..., workspaceName: ... } }
+  Future<({
+    Set<String> here,
+    Map<String, String> elsewhere,
+    Map<String, String> delegated,
+    String? myUserId,
+    Map<String, Map<String, String>> allReservations,
+  })> getMyReservations(
         String token, String workspaceId) async {
       try {
         final response = await _client.get(
@@ -311,10 +346,13 @@ class FlexApiService {
         _checkAuthResponse(response);
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          final bookings = data['bookings'] as List? ?? [];
+          final List bookings = data is List
+              ? data
+              : (data is Map ? (data['bookings'] as List? ?? data['data'] as List? ?? []) : []);
           final Set<String> here = {};
           final Map<String, String> elsewhere = {};
           final Map<String, String> delegated = {};
+          final Map<String, Map<String, String>> allReservations = {};
           
           String? foundUserId;
             for (final b in bookings) {
@@ -365,11 +403,13 @@ class FlexApiService {
                }
             }
             
-            final wsName = b['workspaceName']?.toString() ?? b['workspaceTitle']?.toString() ?? b['workspace']?['name']?.toString() ?? "Ailleurs";
+            final wsId = b['workspaceId']?.toString() ?? '';
+            final rawWsName = b['workspaceName']?.toString() ?? b['workspaceTitle']?.toString() ?? b['workspace']?['name']?.toString();
+            final wsName = (rawWsName != null && rawWsName.isNotEmpty)
+                ? rawWsName
+                : (wsId.isNotEmpty && wsId.toLowerCase() == workspaceId.toLowerCase() ? "Mon bureau" : "Ailleurs");
             
             if (isDelegated) {
-               final wsId = b['workspaceId']?.toString() ?? '';
-               // Always use the real desk name (workspaceName from API) as location
                final location = wsName;
                // eventId in API has format "workspaceId/eventUUID" — extract just the UUID part
                final rawEventId = b['eventId']?.toString() ?? '';
@@ -381,19 +421,38 @@ class FlexApiService {
                if (!delegated.containsKey(dateStr) || wsId.toLowerCase() == workspaceId.toLowerCase()) {
                  delegated[dateStr] = entryVal;
                }
-            } else if (b['workspaceId'] == workspaceId) {
-              here.add(dateStr);
             } else {
-              elsewhere[dateStr] = wsName;
+              allReservations[dateStr] = {
+                'workspaceId': wsId,
+                'workspaceName': wsName,
+              };
+              if (wsId.isNotEmpty && wsId.toLowerCase() == workspaceId.toLowerCase()) {
+                here.add(dateStr);
+              } else {
+                elsewhere[dateStr] = wsName;
+              }
             }
           }
-          return (here: here, elsewhere: elsewhere, delegated: delegated, myUserId: foundUserId);
+          return (
+            here: here,
+            elsewhere: elsewhere,
+            delegated: delegated,
+            myUserId: foundUserId,
+            allReservations: allReservations,
+          );
         }
         debugPrint("❌ getMyReservations ${response.statusCode}");
       } catch (e) {
+        OfflineStateManager.instance.reportException(e);
         debugPrint("❌ Exception getMyReservations: $e");
       }
-      return (here: <String>{}, elsewhere: <String, String>{}, delegated: <String, String>{}, myUserId: null);
+      return (
+        here: <String>{},
+        elsewhere: <String, String>{},
+        delegated: <String, String>{},
+        myUserId: null,
+        allReservations: <String, Map<String, String>>{},
+      );
     }
 
   /// Finds a booking on a specific date (any workspace) and cancels it.
@@ -408,7 +467,9 @@ class FlexApiService {
       _checkAuthResponse(response);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final bookings = data['bookings'] as List? ?? [];
+        final List bookings = data is List
+            ? data
+            : (data is Map ? (data['bookings'] as List? ?? data['data'] as List? ?? []) : []);
         for (final b in bookings) {
           if (b['type'] != 'Reserved') continue;
           final bDate = b['eventDate']?.toString().split('T').first;
@@ -477,7 +538,7 @@ class FlexApiService {
     final Map<String, String> delegated = {};
     final Set<String> delegatedHere = {};
     final Set<String> delegatedElsewhere = {};
-    final client = _customClient ?? http.Client(); // Use custom client if provided (testing), else persistent client
+    final client = _client;
     try {
       // Execute in parallel chunks of 15 to avoid overwhelming the server
       for (int i = 0; i < dates.length; i += 15) {
@@ -501,7 +562,11 @@ class FlexApiService {
             );
             if (response.statusCode == 200) {
               final data = jsonDecode(response.body);
-              final items = data['data'] ?? data['items'] ?? data['workspaces'] ?? data;
+              final items = data is List
+                  ? data
+                  : (data is Map
+                      ? (data['data'] ?? data['items'] ?? data['workspaces'])
+                      : null);
               if (items is List) {
                 for (final item in items) {
                     final isMyDesk = (item['workspaceId'] == workspaceId || item['id'] == workspaceId);
@@ -624,7 +689,9 @@ class FlexApiService {
       if (getResp.statusCode == 200) {
         final data = jsonDecode(getResp.body);
         debugPrint("🔥 BOOKINGS DUMP: ${getResp.body}");
-        final bookings = data['bookings'] as List? ?? [];
+        final List bookings = data is List
+            ? data
+            : (data is Map ? (data['bookings'] as List? ?? data['data'] as List? ?? []) : []);
         for (final b in bookings) {
           if (b['type'] != 'Reserved') continue;
           final bDate = b['eventDate']?.toString().split('T').first;
@@ -1133,7 +1200,9 @@ class FlexApiService {
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final bookings = data['bookings'] as List? ?? (data is List ? data : []);
+        final List bookings = data is List
+            ? data
+            : (data is Map ? (data['bookings'] as List? ?? data['data'] as List? ?? []) : []);
         for (final b in bookings) {
           if (b is! Map) continue;
           if (currentUserId == null && b['creator'] is Map && b['creator']['id'] != null) {
@@ -1192,8 +1261,12 @@ class FlexApiService {
         );
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          final items = data['data'] ?? data['items'] ?? data['workspaces'] ?? (data is List ? data : []);
-          if (items is List) {
+          final List items = data is List
+              ? data
+              : (data is Map
+                  ? (data['data'] as List? ?? data['items'] as List? ?? data['workspaces'] as List? ?? [])
+                  : []);
+          if (items.isNotEmpty) {
             for (final item in items) {
               if (item is! Map) continue;
               final wsName = item['workspaceName']?.toString() ?? item['name']?.toString();
@@ -1240,37 +1313,8 @@ class FlexApiService {
     return harvested;
   }
 
-  /// Fetches favorite colleagues from booking API.
-  /// Tries `/users/current/favorites`, `/favorites`, and as a reliable fallback,
-  /// harvests recent colleagues/occupants so favorites are NEVER empty if colleagues exist.
+  /// Fetches favorite colleagues from booking API (/favorites).
   Future<List<Colleague>> getFavorites(String token) async {
-    // 1. Try /users/current/favorites
-    try {
-      final response = await _client.get(
-        Uri.parse("$_apiBase/users/current/favorites"),
-        headers: _authHeaders(token)..addAll({"roomz-source-type": "MyRoomzWeb"}),
-      );
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final list = data is List
-            ? data
-            : (data['favorites'] ?? data['data'] ?? data['users'] ?? data['items'] ?? []);
-        if (list is List && list.isNotEmpty) {
-          return list
-              .whereType<Map<String, dynamic>>()
-              .map((j) => Colleague.fromJson({
-                    ...j,
-                    'isFavorite': true,
-                    'favoriteId': j['favoriteId'] ?? j['id'],
-                  }))
-              .toList();
-        }
-      }
-    } catch (e) {
-      debugPrint("⚠️ Exception in getFavorites (/users/current/favorites): $e");
-    }
-
-    // 2. Try /favorites
     try {
       final response = await _client.get(
         Uri.parse("$_apiBase/favorites"),
@@ -1278,14 +1322,20 @@ class FlexApiService {
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final list = data is List
+        final List rawList = data is List
             ? data
-            : (data['favorites'] ?? data['data'] ?? data['users'] ?? data['items'] ?? []);
-        if (list is List && list.isNotEmpty) {
-          return list
-              .whereType<Map<String, dynamic>>()
+            : (data is Map
+                ? (data['favorites'] as List? ??
+                    data['data'] as List? ??
+                    data['users'] as List? ??
+                    data['items'] as List? ??
+                    [])
+                : []);
+        if (rawList.isNotEmpty) {
+          return rawList
+              .whereType<Map>()
               .map((j) => Colleague.fromJson({
-                    ...j,
+                    ...Map<String, dynamic>.from(j),
                     'isFavorite': true,
                     'favoriteId': j['favoriteId'] ?? j['id'],
                   }))
@@ -1295,17 +1345,6 @@ class FlexApiService {
     } catch (e) {
       debugPrint("⚠️ Exception in getFavorites (/favorites): $e");
     }
-
-    // 3. Fallback: harvest recent colleagues/occupants from floor data or bookings
-    try {
-      final harvested = await harvestColleagues(token);
-      if (harvested.isNotEmpty) {
-        return harvested.map((c) => c.copyWith(isFavorite: true)).toList();
-      }
-    } catch (e) {
-      debugPrint("⚠️ Exception in getFavorites fallback harvesting: $e");
-    }
-
     return [];
   }
 
@@ -1332,11 +1371,13 @@ class FlexApiService {
         final data = jsonDecode(response.body);
         final list = data is List
             ? data
-            : (data['users'] ?? data['data'] ?? data['items'] ?? data['results'] ?? []);
+            : (data is Map
+                ? (data['users'] ?? data['data'] ?? data['items'] ?? data['results'] ?? [])
+                : []);
         if (list is List) {
           final results = list
-              .whereType<Map<String, dynamic>>()
-              .map((j) => Colleague.fromJson(j))
+              .whereType<Map>()
+              .map((j) => Colleague.fromJson(Map<String, dynamic>.from(j)))
               .toList();
           if (results.isNotEmpty) return results;
         }
@@ -1517,8 +1558,12 @@ class FlexApiService {
 
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          final items = data['data'] ?? data['items'] ?? data['workspaces'] ?? (data is List ? data : []);
-          if (items is! List || items.isEmpty) break;
+          final List items = data is List
+              ? data
+              : (data is Map
+                  ? (data['data'] as List? ?? data['items'] as List? ?? data['workspaces'] as List? ?? [])
+                  : []);
+          if (items.isEmpty) break;
 
           for (final item in items) {
             if (item is! Map) continue;

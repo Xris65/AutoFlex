@@ -12,6 +12,8 @@ import '../widgets/occupant_details_sheet.dart';
 import '../widgets/colleague_selection_dialog.dart';
 import '../widgets/action_loading_overlay.dart';
 import '../widgets/time_slider_bar.dart';
+import '../offline_state_manager.dart';
+import '../utils/error_sanitizer.dart';
 
 class _RoomSummary {
   final String roomName;
@@ -53,8 +55,8 @@ class TeamMapScreen extends StatefulWidget {
 }
 
 class _TeamMapScreenState extends State<TeamMapScreen> {
-  late final StorageService _storage = widget.storageService ?? StorageService();
-  late final FlexApiService _api = widget.apiService ?? FlexApiService();
+  late final StorageService _storage;
+  late final FlexApiService _api;
 
   late DateTime _selectedDate;
   String? _siteId;
@@ -101,10 +103,20 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
   @override
   void initState() {
     super.initState();
+    _storage = widget.storageService ?? StorageService();
+    _api = widget.apiService ?? FlexApiService();
     _selectedDate = widget.initialDate ?? DateTime.now();
     if (widget.hideWeekends != null) {
       _hideWeekends = widget.hideWeekends!;
     }
+    if (_hideWeekends) {
+      if (_selectedDate.weekday == DateTime.saturday) {
+        _selectedDate = _selectedDate.add(const Duration(days: 2));
+      } else if (_selectedDate.weekday == DateTime.sunday) {
+        _selectedDate = _selectedDate.add(const Duration(days: 1));
+      }
+    }
+    _loadCacheFirst();
     _colleagueSearchController.addListener(() {
       if (mounted) {
         setState(() {
@@ -206,6 +218,125 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
     }
   }
 
+  Future<void> _loadCacheFirst() async {
+    try {
+      final floorId = widget.initialFloorId ?? await _storage.getFloorId();
+      final dateStr = _formatDateIso(_selectedDate);
+      final results = await Future.wait([
+        _storage.getBookedDates(),
+        _storage.getBookedElsewhereDates(),
+        _storage.getUserReservationsMap(),
+        if (floorId != null) _storage.getFloorOccupants(floorId, dateStr) else Future.value(<String, DeskOccupant>{}),
+        if (floorId != null) _storage.getFloorPlanData(floorId) else Future.value(null),
+        if (floorId != null) _storage.getFloorWorkspaces(floorId) else Future.value(<Map<String, dynamic>>[]),
+      ]);
+      final Set<String> booked = results[0] is Iterable
+          ? (results[0] as Iterable).map((e) => e.toString()).toSet()
+          : <String>{};
+      final Set<String> elsewhere = results[1] is Iterable
+          ? (results[1] as Iterable).map((e) => e.toString()).toSet()
+          : <String>{};
+      final Map userRes = results[2] is Map ? (results[2] as Map) : const {};
+      final Map<String, DeskOccupant> occs = {};
+      if (results.length > 3 && results[3] is Map) {
+        (results[3] as Map).forEach((k, v) {
+          if (v is DeskOccupant) {
+            occs[k.toString()] = v;
+          } else if (v is Map) {
+            try {
+              occs[k.toString()] = DeskOccupant.fromJson(Map<String, dynamic>.from(v));
+            } catch (_) {}
+          }
+        });
+      }
+      final allBooked = {...booked, ...elsewhere, ...userRes.keys.map((k) => k.toString())};
+      if (occs.values.any((o) => o.isMe)) {
+        allBooked.add(dateStr);
+      }
+
+      dynamic planData = results.length > 4 ? results[4] : null;
+      List<Map<String, dynamic>> allWs = [];
+      if (results.length > 5 && results[5] is List) {
+        allWs = (results[5] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+
+      List<Map<String, dynamic>> features = [];
+      if (planData is List) {
+        features = planData.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      } else if (planData is Map) {
+        final raw = planData['features'] ?? planData['data'] ?? [];
+        if (raw is List) {
+          features = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+
+      if (features.isEmpty && allWs.isNotEmpty) {
+        int col = 0;
+        int row = 0;
+        const int desksPerRow = 6;
+        for (final ws in allWs) {
+          final wsId = ws['id']?.toString() ?? '';
+          final wsName = ws['name']?.toString() ?? wsId;
+          final x = 50.0 + (col * 85.0);
+          final y = 50.0 + (row * 65.0);
+          features.add({
+            'type': 'Feature',
+            'properties': {
+              'workspaceId': wsId,
+              'id': wsId,
+              'name': wsName,
+              'workspaceType': ws['type']?.toString() ?? 'Desk',
+            },
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [x, y],
+                  [x + 72.0, y],
+                  [x + 72.0, y + 48.0],
+                  [x, y + 48.0],
+                  [x, y],
+                ]
+              ]
+            }
+          });
+          col++;
+          if (col >= desksPerRow) {
+            col = 0;
+            row++;
+          }
+        }
+      }
+
+      final bookable = allWs.where((w) {
+        return w['isReservable'] == true ||
+            w['bookable'] == true ||
+            w['isBookable'] == true;
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _bookedDates.addAll(allBooked);
+          if (occs.isNotEmpty && _occupants.isEmpty) {
+            _occupants = occs;
+          }
+          if (features.isNotEmpty && _features.isEmpty) {
+            _features = features;
+          }
+          if (allWs.isNotEmpty && _allWorkspaces.isEmpty) {
+            _allWorkspaces = allWs;
+            _workspaces = bookable;
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint("⚠️ _loadCacheFirst exception: $e");
+    }
+  }
+
   Future<void> _loadInitialData() async {
     setState(() {
       _isLoading = true;
@@ -214,16 +345,24 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
 
     try {
       final hw = await _storage.getHideWeekends();
+      final effectiveHide = widget.hideWeekends ?? hw;
+      _hideWeekends = effectiveHide;
+      if (effectiveHide) {
+        if (_selectedDate.weekday == DateTime.saturday) {
+          _selectedDate = _selectedDate.add(const Duration(days: 2));
+        } else if (_selectedDate.weekday == DateTime.sunday) {
+          _selectedDate = _selectedDate.add(const Duration(days: 1));
+        }
+      }
       if (mounted) {
-        setState(() {
-          _hideWeekends = widget.hideWeekends ?? hw;
-        });
-      } else {
-        _hideWeekends = widget.hideWeekends ?? hw;
+        setState(() {});
       }
       _requestedDates = (await _storage.getRequestedDates()).toSet();
       _requestedWorkspacesMap = await _storage.getRequestedWorkspacesMap();
-      _bookedDates = (await _storage.getBookedDates()).toSet();
+      final booked = await _storage.getBookedDates();
+      final bookedElsewhere = await _storage.getBookedElsewhereDates();
+      final userRes = await _storage.getUserReservationsMap();
+      _bookedDates = {...booked, ...bookedElsewhere, ...userRes.keys.map((k) => k.toString())};
 
       await _loadFavorites();
 
@@ -254,14 +393,25 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
 
       // If site or floor not stored, fetch from API
       if (_siteId == null || _siteId!.isEmpty) {
-        final sites = await _api.getSites(token);
-        if (sites.isNotEmpty) {
-          _siteId = sites.first['id']?.toString();
-        }
+        try {
+          final sites = await _api.getSites(token);
+          if (sites.isNotEmpty) {
+            _siteId = sites.first['id']?.toString();
+          }
+        } catch (_) {}
       }
 
       if (_siteId != null && _siteId!.isNotEmpty) {
-        _floors = await _api.getFloors(token, _siteId!);
+        try {
+          final fetchedFloors = await _api.getFloors(token, _siteId!);
+          if (fetchedFloors.isNotEmpty) {
+            _floors = fetchedFloors;
+          } else {
+            _floors = await _storage.getCachedFloors(_siteId!);
+          }
+        } catch (_) {
+          _floors = await _storage.getCachedFloors(_siteId!);
+        }
         if (_floorId == null || _floorId!.isEmpty) {
           if (_floors.isNotEmpty) {
             _floorId = _floors.first['id']?.toString();
@@ -279,98 +429,215 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
 
       await _loadFloorMapAndOccupancy(token, _siteId!, _floorId!);
     } catch (e) {
+      debugPrint("⚠️ Exception in _loadInitialData: $e");
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = "Erreur de chargement: $e";
-        });
+        if (_features.isNotEmpty || _allWorkspaces.isNotEmpty || _workspaces.isNotEmpty) {
+          setState(() {
+            _isLoading = false;
+            _errorMessage = null;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                sanitizeErrorMessage(e, fallback: "Mode hors-ligne : données du cache affichées."),
+              ),
+            ),
+          );
+        } else {
+          setState(() {
+            _isLoading = false;
+            _errorMessage = sanitizeErrorMessage(e, fallback: "Erreur de chargement.");
+          });
+        }
       }
     }
   }
 
   Future<void> _loadFloorMapAndOccupancy(
       String token, String siteId, String floorId) async {
-    try {
-      final dateStr = _formatDateIso(_selectedDate);
-      final delegatedMap = await _storage.getDelegatedBookingsMap();
-      final savedEmail = await _storage.getSavedEmail();
+    final dateStr = _formatDateIso(_selectedDate);
+    final delegatedMap = await _storage.getDelegatedBookingsMap();
+    final savedEmail = await _storage.getSavedEmail();
 
+    dynamic planData;
+    List<Map<String, dynamic>> allWs = [];
+    Map<String, DeskOccupant> occs = {};
+    Object? lastError;
+
+    try {
       final futures = await Future.wait<dynamic>([
-        _api.getFloorPlanData(token, siteId, floorId),
-        _api.getAllWorkspaces(token, siteId, floorId),
+        _api.getFloorPlanData(token, siteId, floorId).catchError((e) {
+          debugPrint("⚠️ getFloorPlanData error: $e");
+          lastError = e;
+          return <Map<String, dynamic>>[];
+        }),
+        _api.getAllWorkspaces(token, siteId, floorId).catchError((e) {
+          debugPrint("⚠️ getAllWorkspaces error: $e");
+          lastError ??= e;
+          return <Map<String, dynamic>>[];
+        }),
         _api.getFloorOccupants(
           token,
           floorId,
           dateStr,
           myUserEmail: savedEmail,
           delegatedBookingsMap: delegatedMap,
-        ),
+        ).catchError((e) {
+          debugPrint("⚠️ getFloorOccupants error: $e");
+          lastError ??= e;
+          return <String, DeskOccupant>{};
+        }),
       ]);
 
-      final planData = futures[0];
-      final List<Map<String, dynamic>> allWs = futures[1] is List
-          ? (futures[1] as List).whereType<Map<String, dynamic>>().toList()
-          : <Map<String, dynamic>>[];
-      final Map<String, DeskOccupant> occs = futures[2] is Map
-          ? Map<String, DeskOccupant>.from(futures[2] as Map)
-          : <String, DeskOccupant>{};
+      final dynamic rawPlan = futures[0];
+      if (rawPlan is List && rawPlan.isNotEmpty) {
+        planData = rawPlan.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        await _storage.saveFloorPlanData(floorId, planData);
+      } else if (rawPlan is Map && rawPlan.isNotEmpty) {
+        planData = Map<String, dynamic>.from(rawPlan);
+        await _storage.saveFloorPlanData(floorId, planData);
+      } else {
+        planData = await _storage.getFloorPlanData(floorId);
+      }
 
-      List<Map<String, dynamic>> features;
-      if (planData is List) {
-        features = planData.whereType<Map<String, dynamic>>().toList();
-      } else if (planData is Map) {
-        final raw = planData['features'] ?? planData['data'] ?? [];
-        if (raw is List) {
-          features = raw.whereType<Map<String, dynamic>>().toList();
-        } else {
-          features = [];
-        }
+      final dynamic rawWs = futures[1];
+      if (rawWs is List && rawWs.isNotEmpty) {
+        allWs = rawWs.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        await _storage.saveFloorWorkspaces(floorId, allWs);
+      } else {
+        allWs = await _storage.getFloorWorkspaces(floorId);
+      }
+
+      final dynamic rawOccs = futures[2];
+      if (rawOccs is Map && rawOccs.isNotEmpty) {
+        occs = {};
+        rawOccs.forEach((k, v) {
+          if (v is DeskOccupant) {
+            occs[k.toString()] = v;
+          } else if (v is Map) {
+            try {
+              occs[k.toString()] = DeskOccupant.fromJson(Map<String, dynamic>.from(v));
+            } catch (_) {}
+          }
+        });
+        await _storage.saveFloorOccupants(floorId, dateStr, occs);
+      } else {
+        occs = await _storage.getFloorOccupants(floorId, dateStr);
+      }
+    } catch (e) {
+      lastError = e;
+      planData = await _storage.getFloorPlanData(floorId);
+      allWs = await _storage.getFloorWorkspaces(floorId);
+      occs = await _storage.getFloorOccupants(floorId, dateStr);
+    }
+
+    List<Map<String, dynamic>> features;
+    if (planData is List) {
+      features = planData
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } else if (planData is Map) {
+      final raw = planData['features'] ?? planData['data'] ?? [];
+      if (raw is List) {
+        features = raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
       } else {
         features = [];
       }
-      final bookable = allWs.where((w) {
-        return w['isReservable'] == true ||
-            w['bookable'] == true ||
-            w['isBookable'] == true;
-      }).toList();
+    } else {
+      features = [];
+    }
 
-      if (mounted) {
-        final dateStr = _formatDateIso(_selectedDate);
-        if (_floorId != null) {
-          _occupancyCache["${_floorId}_$dateStr"] = occs;
-        }
-        final hasMe = occs.values.any((o) => o.isMe);
-        if (hasMe) {
-          _bookedDates.add(dateStr);
-        }
-        setState(() {
-          _features = features;
-          _allWorkspaces = allWs;
-          _workspaces = bookable;
-          _occupants = occs;
-          _isLoading = false;
-          _isOccupancyLoading = false;
-        });
-        _preloadWeekOccupancy(_selectedDate);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _isOccupancyLoading = false;
-          if (_features.isEmpty) {
-            _errorMessage = "Erreur lors du chargement de l'étage: $e";
+    if (features.isEmpty && allWs.isNotEmpty) {
+      int col = 0;
+      int row = 0;
+      const int desksPerRow = 6;
+      for (final ws in allWs) {
+        final wsId = ws['id']?.toString() ?? '';
+        final wsName = ws['name']?.toString() ?? wsId;
+        final x = 50.0 + (col * 85.0);
+        final y = 50.0 + (row * 65.0);
+        features.add({
+          'type': 'Feature',
+          'properties': {
+            'workspaceId': wsId,
+            'id': wsId,
+            'name': wsName,
+            'workspaceType': ws['type']?.toString() ?? 'Desk',
+          },
+          'geometry': {
+            'type': 'Polygon',
+            'coordinates': [
+              [
+                [x, y],
+                [x + 72.0, y],
+                [x + 72.0, y + 48.0],
+                [x, y + 48.0],
+                [x, y],
+              ]
+            ]
           }
         });
-        if (_features.isNotEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text("Erreur de mise à jour: $e"),
-              duration: const Duration(seconds: 2),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+        col++;
+        if (col >= desksPerRow) {
+          col = 0;
+          row++;
         }
+      }
+    }
+
+    final bookable = allWs.where((w) {
+      return w['isReservable'] == true ||
+          w['bookable'] == true ||
+          w['isBookable'] == true;
+    }).toList();
+
+    if (lastError != null &&
+        features.isEmpty &&
+        allWs.isEmpty &&
+        occs.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isOccupancyLoading = false;
+          _errorMessage = sanitizeErrorMessage(lastError, fallback: "Erreur lors du chargement de l'étage.");
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      if (_floorId != null) {
+        _occupancyCache["${_floorId}_$dateStr"] = occs;
+      }
+      final hasMe = occs.values.any((o) => o.isMe);
+      if (hasMe) {
+        _bookedDates.add(dateStr);
+      }
+      setState(() {
+        _features = features;
+        _allWorkspaces = allWs;
+        _workspaces = bookable;
+        _occupants = occs;
+        _isLoading = false;
+        _isOccupancyLoading = false;
+        _errorMessage = null;
+      });
+      _preloadWeekOccupancy(_selectedDate);
+
+      if (lastError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              "Données partielles affichées : ${sanitizeErrorMessage(lastError, fallback: "certaines informations n'ont pu être actualisées.")}",
+            ),
+          ),
+        );
       }
     }
   }
@@ -411,15 +678,22 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       if (token != null && token.isNotEmpty && floorId != null) {
         final delegatedMap = await _storage.getDelegatedBookingsMap();
         final savedEmail = await _storage.getSavedEmail();
-        final occs = await _api.getFloorOccupants(
+        var occs = await _api.getFloorOccupants(
           token,
           floorId,
           dateStr,
           myUserEmail: savedEmail,
           delegatedBookingsMap: delegatedMap,
         );
+        if (occs.isEmpty) {
+          occs = await _storage.getFloorOccupants(floorId, dateStr);
+        } else {
+          await _storage.saveFloorOccupants(floorId, dateStr, occs);
+        }
         if (mounted && requestId == _occupancyRequestId) {
-          _occupancyCache["${floorId}_$dateStr"] = occs;
+          if (!OfflineStateManager.instance.isOffline || occs.isNotEmpty) {
+            _occupancyCache["${floorId}_$dateStr"] = occs;
+          }
           final hasMe = occs.values.any((o) => o.isMe);
           if (hasMe) {
             _bookedDates.add(dateStr);
@@ -436,11 +710,27 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
         }
       }
     } catch (e) {
+      if (floorId != null) {
+        final cached = await _storage.getFloorOccupants(floorId, dateStr);
+        if (mounted && requestId == _occupancyRequestId) {
+          if (cached.isNotEmpty) {
+            _occupancyCache["${floorId}_$dateStr"] = cached;
+            if (cached.values.any((o) => o.isMe)) {
+              _bookedDates.add(dateStr);
+            }
+          }
+          setState(() {
+            _occupants = cached;
+            _isOccupancyLoading = false;
+          });
+          return;
+        }
+      }
       if (mounted && requestId == _occupancyRequestId) {
         setState(() => _isOccupancyLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("Impossible de charger les présences : $e"),
+            content: Text(sanitizeErrorMessage(e, fallback: "Impossible de charger les présences.")),
             duration: const Duration(seconds: 2),
             behavior: SnackBarBehavior.floating,
           ),
@@ -472,14 +762,21 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
     await Future.wait(missingDays.map((d) async {
       try {
         final dStr = _formatDateIso(d);
-        final occs = await _api.getFloorOccupants(
+        var occs = await _api.getFloorOccupants(
           token,
           floorId,
           dStr,
           myUserEmail: savedEmail,
           delegatedBookingsMap: delegatedMap,
         );
-        _occupancyCache["${floorId}_$dStr"] = occs;
+        if (occs.isEmpty) {
+          occs = await _storage.getFloorOccupants(floorId, dStr);
+        } else {
+          await _storage.saveFloorOccupants(floorId, dStr, occs);
+        }
+        if (occs.isNotEmpty) {
+          _occupancyCache["${floorId}_$dStr"] = occs;
+        }
         if (occs.values.any((o) => o.isMe)) {
           _bookedDates.add(dStr);
         }
@@ -509,7 +806,6 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
   }
 
   Future<void> _refreshData() async {
-    _occupancyCache.clear();
     setState(() => _isLoading = true);
     try {
       final hw = await _storage.getHideWeekends();
@@ -519,11 +815,42 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
         _hideWeekends = widget.hideWeekends ?? hw;
       }
       String? token = await _api.refreshMyToken(force: true);
+      if (token == null && OfflineStateManager.instance.isOffline) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Row(
+                children: [
+                  Icon(Icons.wifi_off_rounded, color: Colors.white),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text("Impossible d'actualiser : pas de connexion Internet. Données du cache conservées."),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      _occupancyCache.clear();
       token ??= await _storage.getRefreshToken();
       _cachedAccessToken = token;
       _requestedDates = (await _storage.getRequestedDates()).toSet();
       _requestedWorkspacesMap = await _storage.getRequestedWorkspacesMap();
+
+      if (token != null && token.isNotEmpty) {
+        try {
+          final apiFavs = await _api.getFavorites(token);
+          if (apiFavs.isNotEmpty) {
+            await _storage.mergeFavoriteColleagues(apiFavs);
+          }
+        } catch (_) {}
+      }
       await _loadFavorites();
+
       if (token != null && token.isNotEmpty && _siteId != null && _floorId != null) {
         await _loadFloorMapAndOccupancy(token, _siteId!, _floorId!);
       } else {
@@ -532,9 +859,34 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Erreur lors de l'actualisation: $e")),
-        );
+        if (OfflineStateManager.instance.isOffline ||
+            e.toString().contains('SocketException') ||
+            e.toString().contains('Offline') ||
+            e.toString().contains('ClientException')) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Row(
+                children: [
+                  Icon(Icons.wifi_off_rounded, color: Colors.white),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Text("Impossible d'actualiser : pas de connexion Internet. Données du cache conservées."),
+                  ),
+                ],
+              ),
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                "Erreur lors de l'actualisation: ${sanitizeErrorMessage(e, fallback: "Impossible d'actualiser les données.")}",
+              ),
+            ),
+          );
+        }
       }
     }
   }
@@ -555,7 +907,18 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
   }
 
   void _changeDate(int offsetDays) {
-    final newDate = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day + offsetDays);
+    var newDate = _selectedDate.add(Duration(days: offsetDays));
+    if (_hideWeekends) {
+      if (offsetDays > 0) {
+        while (newDate.weekday == DateTime.saturday || newDate.weekday == DateTime.sunday) {
+          newDate = newDate.add(const Duration(days: 1));
+        }
+      } else if (offsetDays < 0) {
+        while (newDate.weekday == DateTime.saturday || newDate.weekday == DateTime.sunday) {
+          newDate = newDate.subtract(const Duration(days: 1));
+        }
+      }
+    }
     setState(() {
       _selectedDate = newDate;
     });
@@ -584,18 +947,111 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
 
   Future<void> _changeFloor(String newFloorId) async {
     if (newFloorId == _floorId) return;
-    setState(() {
-      _floorId = newFloorId;
-      _isLoading = true;
-      _focusedRoom = null;
-    });
-    String? token = _cachedAccessToken;
-    if (token == null || token.isEmpty) {
-      token = await _api.refreshMyToken() ?? await _storage.getRefreshToken();
-      _cachedAccessToken = token;
-    }
-    if (token != null && _siteId != null) {
-      await _loadFloorMapAndOccupancy(token, _siteId!, newFloorId);
+    try {
+      await _storage.saveFloorId(newFloorId);
+      if (!mounted) return;
+      setState(() {
+        _floorId = newFloorId;
+        _isLoading = true;
+        _focusedRoom = null;
+      });
+
+      final cachedPlan = await _storage.getFloorPlanData(newFloorId);
+      final cachedWs = await _storage.getFloorWorkspaces(newFloorId);
+      final dateStr = _formatDateIso(_selectedDate);
+      final cachedOccs = await _storage.getFloorOccupants(newFloorId, dateStr);
+
+      if (mounted && (cachedPlan != null || cachedWs.isNotEmpty)) {
+        List<Map<String, dynamic>> cachedFeatures = [];
+        if (cachedPlan is List) {
+          cachedFeatures = cachedPlan.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        } else if (cachedPlan is Map) {
+          final raw = cachedPlan['features'] ?? cachedPlan['data'] ?? [];
+          if (raw is List) {
+            cachedFeatures = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+          }
+        }
+        if (cachedFeatures.isEmpty && cachedWs.isNotEmpty) {
+          int col = 0;
+          int row = 0;
+          const int desksPerRow = 6;
+          for (final ws in cachedWs) {
+            final wsId = ws['id']?.toString() ?? '';
+            final wsName = ws['name']?.toString() ?? wsId;
+            final x = 50.0 + (col * 85.0);
+            final y = 50.0 + (row * 65.0);
+            cachedFeatures.add({
+              'type': 'Feature',
+              'properties': {
+                'workspaceId': wsId,
+                'id': wsId,
+                'name': wsName,
+                'workspaceType': ws['type']?.toString() ?? 'Desk',
+              },
+              'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                  [
+                    [x, y],
+                    [x + 72.0, y],
+                    [x + 72.0, y + 48.0],
+                    [x, y + 48.0],
+                    [x, y],
+                  ]
+                ]
+              }
+            });
+            col++;
+            if (col >= desksPerRow) {
+              col = 0;
+              row++;
+            }
+          }
+        }
+        final bookable = cachedWs.where((w) {
+          return w['isReservable'] == true || w['bookable'] == true || w['isBookable'] == true;
+        }).toList();
+
+        setState(() {
+          _features = cachedFeatures;
+          _allWorkspaces = cachedWs;
+          _workspaces = bookable;
+          _occupants = cachedOccs;
+        });
+      }
+
+      String? token = _cachedAccessToken;
+      if (token == null || token.isEmpty) {
+        token = await _api.refreshMyToken() ?? await _storage.getRefreshToken();
+        _cachedAccessToken = token;
+      }
+
+      _siteId ??= await _storage.getSiteId();
+
+      if (token != null && token.isNotEmpty && _siteId != null && _siteId!.isNotEmpty) {
+        await _loadFloorMapAndOccupancy(token, _siteId!, newFloorId);
+      } else {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("⚠️ Exception in _changeFloor: $e");
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              "Erreur lors du changement d'étage: ${sanitizeErrorMessage(e, fallback: "Impossible de charger cet étage.")}",
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -614,11 +1070,23 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
   }
 
   Future<void> _toggleFavorite(DeskOccupant occupant) async {
+    final occId = occupant.occupantId ?? '';
+    final isExternal = occId.startsWith('ext_');
+    if (!isExternal && OfflineStateManager.instance.isOffline) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Modification impossible hors-ligne : une connexion Internet est requise pour modifier vos favoris."),
+          ),
+        );
+      }
+      return;
+    }
+
     try {
       final isFav = _isOccupantFavorite(occupant);
       String? token = await _api.refreshMyToken();
       token ??= await _storage.getRefreshToken();
-      final occId = occupant.occupantId ?? '';
 
       if (isFav) {
         if (token != null && token.isNotEmpty && occId.isNotEmpty) {
@@ -751,6 +1219,7 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       }
 
       if (success) {
+        await _storage.removeUserReservation(dateStr);
         _bookedDates.remove(dateStr);
         final bookedDates = await _storage.getBookedDates();
         bookedDates.remove(dateStr);
@@ -783,7 +1252,7 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("Erreur lors de l'annulation: $e"),
+            content: Text(sanitizeErrorMessage(e, fallback: "Erreur lors de l'annulation.")),
             backgroundColor: Colors.red,
           ),
         );
@@ -1372,6 +1841,7 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
 
       final success = await _api.reserveWorkspace(dateStr, token, wsId);
       if (success) {
+        await _storage.saveUserReservation(dateStr, wsId, deskName);
         _bookedDates.add(dateStr);
         final isDefault = _defaultWorkspaceId != null &&
             wsId.toLowerCase() == _defaultWorkspaceId!.toLowerCase();
@@ -1435,7 +1905,7 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("Erreur lors de la réservation: $e"),
+            content: Text(sanitizeErrorMessage(e, fallback: "Erreur lors de la réservation.")),
             backgroundColor: Colors.red,
           ),
         );
@@ -1568,7 +2038,7 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("Erreur lors de la réservation: $e"),
+            content: Text(sanitizeErrorMessage(e, fallback: "Erreur lors de la réservation.")),
             backgroundColor: Colors.red,
           ),
         );
@@ -2074,22 +2544,37 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
             },
           ),
           if (_floors.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(right: 12.0),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _floorId,
-                  icon: const Icon(Icons.arrow_drop_down),
-                  items: _floors.map((f) {
-                    final id = f['id']?.toString() ?? '';
-                    final name = f['name']?.toString() ?? 'Étage $id';
-                    return DropdownMenuItem(value: id, child: Text(name));
-                  }).toList(),
-                  onChanged: (newId) {
-                    if (newId != null) _changeFloor(newId);
-                  },
-                ),
-              ),
+            Builder(
+              builder: (context) {
+                final uniqueFloors = <String, Map<String, dynamic>>{};
+                for (final f in _floors) {
+                  final id = f['id']?.toString() ?? '';
+                  if (id.isNotEmpty && !uniqueFloors.containsKey(id)) {
+                    uniqueFloors[id] = f;
+                  }
+                }
+                final currentFloorValue = uniqueFloors.containsKey(_floorId)
+                    ? _floorId
+                    : (uniqueFloors.isNotEmpty ? uniqueFloors.keys.first : null);
+
+                return Padding(
+                  padding: const EdgeInsets.only(right: 12.0),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: currentFloorValue,
+                      icon: const Icon(Icons.arrow_drop_down),
+                      items: uniqueFloors.values.map((f) {
+                        final id = f['id']?.toString() ?? '';
+                        final name = f['name']?.toString() ?? 'Étage $id';
+                        return DropdownMenuItem(value: id, child: Text(name));
+                      }).toList(),
+                      onChanged: (newId) {
+                        if (newId != null) _changeFloor(newId);
+                      },
+                    ),
+                  ),
+                );
+              },
             )
           else if (_floors.isNotEmpty)
             Padding(
