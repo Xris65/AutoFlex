@@ -35,8 +35,8 @@ class ColleagueSelectionDialog extends StatefulWidget {
 }
 
 class _ColleagueSelectionDialogState extends State<ColleagueSelectionDialog> {
-  late final StorageService _storage = widget.storageService ?? StorageService();
-  late final FlexApiService _api = widget.apiService ?? FlexApiService();
+  late final StorageService _storage;
+  late final FlexApiService _api;
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
@@ -54,6 +54,8 @@ class _ColleagueSelectionDialogState extends State<ColleagueSelectionDialog> {
   @override
   void initState() {
     super.initState();
+    _storage = widget.storageService ?? StorageService();
+    _api = widget.apiService ?? FlexApiService();
     _loadFavorites();
     _searchController.addListener(_onSearchChanged);
   }
