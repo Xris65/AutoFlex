@@ -54,7 +54,7 @@ class DelegationDisplayHelper {
 
   /// Parses an API [bookedTimeSlot] JSON structure to determine the display label for an occupant.
   ///
-  /// Supports various AutoFlex key names (`creator`, `bookedBy`, `bookedFor`, `user`, `organizer`, `owner`).
+  /// Supports various booking API key names (`creator`, `bookedBy`, `bookedFor`, `user`, `organizer`, `owner`).
   /// If delegated (`creator != bookedFor`), returns `"Réservé pour [X] par [Y]"`
   /// (or `"Réservé par [Y] pour vous"` if [myUserId] matches bookedFor).
   /// If not delegated, returns the occupant's name.

@@ -15,9 +15,7 @@ class ApkInstallResult {
   });
 }
 
-/// Web/Wasm-safe stub for APK download and installation so `dart:io` and
-/// `package:open_filex/open_filex.dart` are never imported by `dart2js` or
-/// `dart2wasm`.
+/// Non-IO stub for APK download and installation when `dart:io` is unavailable.
 class ApkInstaller {
   ApkInstaller({http.Client? client});
 

@@ -22,7 +22,8 @@ key.properties
 *.keystore
 *.p12
 
-# ── iOS / macOS ───────────────────────────────────────────────────────────────
+# ── iOS / macOS / Ephemeral ──────────────────────────────────────────────────
+**/ephemeral/
 app/ios/Pods/
 app/ios/.symlinks/
 app/macos/Pods/

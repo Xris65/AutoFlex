@@ -19,8 +19,7 @@ class _OptimizationScreenState extends State<OptimizationScreen>
   bool _isNotifGranted = false;
   bool _isAutostartVerified = false;
 
-  bool get _isAndroid =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
 
   @override
   void initState() {

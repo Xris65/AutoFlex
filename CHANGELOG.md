@@ -5,22 +5,31 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 ## [2.0.0] - 2026-11-25
 
 ### Nouveautés
-- **Plan 2D plus fluide et réactif** : Affichage et déplacements accélérés sur les grands étages grâce à une mise en page optimisée des salles et des postes.
-- **Compatibilité WebAssembly & Android modernisé** : Version navigateur modernisée compatible WebAssembly, optimisation R8 du code Android et suppression des autorisations de stockage/médias inutiles.
-- **Annulation des mises à jour** : Ajout d'un bouton « Annuler » fonctionnel pendant le téléchargement d'une mise à jour, permettant d'interrompre proprement l'opération à tout moment.
-- **Couplage Web renforcé** : Sécurisation accrue des liens de connexion par QR Code vers la version navigateur afin de mieux protéger les données de session.
+- **Interface adaptative Mobile, Tablette & Windows** : barre de navigation modernisée avec le **Plan d'équipe** accessible d'un geste au premier plan, barre latérale sur tablette, et **vue côte-à-côte synchronisée** sur grand écran affichant l'accueil ou le calendrier à gauche et le plan 2D interactif en direct à droite.
+- **Nouvel accueil « Ma semaine »** : vue hebdomadaire navigable directement dès l'ouverture avec votre statut du jour, les présences de vos collègues favoris et un accès rapide.
+- **Navigation entre les semaines (« Semaine de mes favoris »)** : flèches `<` et `>` avec affichage clair de la semaine consultée et bouton de retour rapide à la semaine courante.
+- **Gestion des favoris intégrée au Plan & accueil épuré** : ajout d'un accès direct à la gestion de vos collègues favoris depuis la barre du **Plan**, avec un écran d'Accueil allégé des raccourcis redondants.
+- **Synchronisation complète des favoris sur 13 jours** : chargement anticipé de la liste complète de vos favoris et de leurs présences sur l'ensemble des 13 jours à venir, visibles dès l'ouverture sur l'Accueil, le Calendrier et le Plan.
+- **Sauvegarde et transfert `.autoflex` v2** : export/import sécurisé de toute votre configuration (règles multi-bureaux, favoris, congés, programmations et préférences) sans déconnecter vos autres appareils.
+- **Mises à jour Android allégées & interchangeables** : l'application télécharge automatiquement la version optimisée pour votre téléphone (~21–22 Mo), tout en restant 100 % interchangeable avec l'installateur universel (~61 Mo) sans perte de données.
+- **Polices embarquées hors-ligne** : affichage typographique garanti même hors connexion ou derrière un pare-feu d'entreprise.
+- **Plan 2D plus fluide et réactif** : affichage et déplacements accélérés sur les grands étages grâce à une mise en page optimisée des salles et des postes.
+- **Annulation des mises à jour** : ajout d'un bouton « Annuler » fonctionnel pendant le téléchargement d'une mise à jour, permettant d'interrompre proprement l'opération à tout moment.
 
 ### Correctifs
-- **Indicateur Or des favoris fiabilisé** : Un collègue inconnu occupant un poste autrefois attribué à un favori n'apparaît plus surligné en or par erreur, et le retrait d'un favori depuis sa fiche fonctionne de manière fiable dans tous les cas.
-- **Préservation du planning au changement de bureau** : Changer de bureau principal conserve désormais intactes vos dates programmées en attente ainsi que vos dates bloquées.
-- **Ouverture sereine de l'accueil** : Correction d'un blocage potentiel au démarrage lorsque l'onglet d'automatisation est masqué ou indisponible sur navigateur.
-- **Réservations automatiques & session renforcées** : Calculs de dates fiabilisés lors des changements d'heure été/hiver, synchronisation automatique à la réouverture de l'application et gestion propre des actualisations simultanées de session.
+- **Migration transparente depuis les versions 1.x** : récupération automatique de vos préférences, favoris et réservations enregistrées lors de la mise à jour, sans aucune perte de données.
+- **Balayage horizontal sur mobile** : maintien du changement d'onglet par balayage horizontal sur petit écran mobile, tout en le désactivant sur le Plan d'équipe et sur grand écran pour préserver la navigation 2D.
+- **Indicateur Or des favoris fiabilisé** : un collègue inconnu occupant un poste autrefois attribué à un favori n'apparaît plus surligné en or par erreur, et le retrait d'un favori depuis sa fiche fonctionne de manière fiable dans tous les cas.
+- **Préservation du planning au changement de bureau** : changer de bureau principal recalcule instantanément l'affichage (« ici » vs « ailleurs ») tout en conservant intactes vos réservations, vos dates programmées en attente et vos dates bloquées.
+- **Ouverture sereine de l'accueil** : correction d'un blocage potentiel au démarrage lorsque l'onglet d'automatisation ou des statistiques est masqué.
+- **Réservations automatiques, stockage & session renforcés** : calculs de dates fiabilisés lors des changements d'heure été/hiver, synchronisation fiable entre l'application et le service d'arrière-plan, actualisation propre des sessions simultanées et protection des données hors-ligne.
 
 ### Montées de versions & socle technique
-- **Socle Flutter & Dart 3** : Passage au socle Dart 3.13+ / Flutter 3.47+ avec analyse stricte activée et zéro API dépréciée dans l'application.
-- **Dépendances majeures** : Remplacement de `flutter_markdown` (discontinué) par `flutter_markdown_plus` (1.0.12), montée vers `flutter_local_notifications` 23, `open_filex` 5, `google_fonts` 8, `table_calendar` 3.3, `flutter_secure_storage` 11, `workmanager` 0.10 et `flutter_launcher_icons` 0.14 ; suppression des dépendances inutilisées (`cupertino_icons`).
-- **Web moderne (`--wasm`)** : Migration de `dart:html` vers `package:web` (`js_interop`) et isolation des modules natifs pour une compilation WebAssembly propre.
-- **Android & CI/CD** : Optimisation R8 / suppression des ressources inutilisées, geste de retour prédictif (Android 14+), versioning monotone (`2.0.0+20000`) et modernisation des pipelines GitHub Actions (`setup-java@v4`, `setup-gradle@v4`, `actions-gh-pages@v4`, publication atomique).
+- **Socle Flutter & Dart 3** : passage au socle Dart 3.13+ / Flutter 3.47+ avec analyse stricte activée et zéro API dépréciée dans l'application.
+- **Chiffrement authentifié & polices locales** : migration vers `cryptography` (AES-256-GCM authentifié + dérivation HKDF-SHA256) et `archive` pour les sauvegardes `.autoflex`, embarquement des polices locales (Roboto, Poppins, FiraCode) et retrait complet d'`encrypt`, `google_fonts` et `pointycastle`.
+- **Dépendances majeures** : remplacement de `flutter_markdown` (discontinué) par `flutter_markdown_plus` (1.0.12), montée vers `flutter_local_notifications` 23, `open_filex` 5, `table_calendar` 3.3, `flutter_secure_storage` 11, `workmanager` 0.10 et `flutter_launcher_icons` 0.14 ; suppression des dépendances inutilisées (`cupertino_icons`).
+- **Stockage unifié** : unification du stockage local des réservations sur `SharedPreferencesAsync` avec migration transparente.
+- **Android multi-ABI & CI/CD** : optimisation R8 / suppression des ressources inutilisées, APKs split par architecture (`arm64-v8a`, `armeabi-v7a`, `universal`) avec versionnement monotone compatible (`2.0.0+20000`), geste de retour prédictif (Android 14+) et pipelines GitHub Actions modernisés sous Node 24 (`checkout@v7`, `setup-java@v6`, `setup-gradle@v6`, `upload-artifact@v7`, `download-artifact@v8`, `action-gh-release@v3` et publication atomique).
 
 ## [1.7.0] - 2026-11-23
 
@@ -32,7 +41,7 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 ## [1.6.3] - 2026-11-01
 
 ### Correctifs
-- Résolution du blocage lors du chargement et du changement d'étage sur le plan d'équipe en version Web.
+- Résolution du blocage lors du chargement et du changement d'étage sur le plan d'équipe.
 - Fiabilisation de la récupération de la liste des collègues favoris.
 
 ## [1.6.2] - 2026-11-01
@@ -43,7 +52,7 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 - **Gestion multi-bureaux hors-ligne** : Mémorisation fidèle de chaque bureau réservé, sans perte de nom et sans libellé générique « Ailleurs » lors d'un changement de place sans réseau.
 
 ### Correctifs
-- **Messages d'erreur conviviaux** : Remplacement des erreurs techniques et des adresses web internes par des messages simples et compréhensibles.
+- **Messages d'erreur conviviaux** : Remplacement des erreurs techniques et des adresses internes par des messages simples et compréhensibles.
 - **Fiabilisation du calendrier** : Une réservation échouée en raison d'une coupure réseau n'est plus marquée à tort comme « En attente ».
 - **Retour visuel sur les réservations rapides** : Les boutons « Réserver aujourd'hui » et « Réserver demain » indiquent désormais clairement la cause si une réservation ne peut aboutir.
 - **Navigation des week-ends sur le plan d'équipe** : Respect strict du masquage des samedis et dimanches avec bascule automatique sur le lundi suivant.
@@ -79,11 +88,6 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
   - Résolution des conflits d'écouteurs d'événements et des hit-tests sur les boutons du panneau d'occupants déplié (centrage GPS, fiches détails, effacement de recherche, fermeture).
   - Réactivité immédiate au premier tap sur les boutons d'action des bottom sheets de réservation et d'occupants.
 
-### Web Entreprise & Robustesse
-- **Garde Défensif WebAssembly (GPO & Entreprise)** :
-- **Bandeau de Fallback Gracieux & Diagnostic Edge** :
-  - Bandeau d'alerte HTML/CSS pur intégré dans `<body>`, fournissant des consignes de diagnostic et de configuration pour le Mode de Sécurité Renforcée de Microsoft Edge, masqué automatiquement dès l'initialisation de l'application.
-
 ## [1.6.0] - 2026-10-11
 
 ### Nouveautés & Améliorations
@@ -96,7 +100,7 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 - **Sélection Intelligente & Persistance des Collègues** :
   - Boîte de dialogue de sélection de collègue (`ColleagueSelectionDialog`) avec détection proactive des collègues déjà assis (« A déjà une place (Desk ...) ») et désactivation des clics pour éviter toute double réservation conflictuelle.
   - Algorithme de fusion intelligent (`mergeFavoriteColleagues`) préservant l'intégrité des collègues externes locaux lors de la synchronisation avec l'annuaire distant.
-  - Mémorisation sécurisée de l'adresse email de connexion avec conservation lors de la déconnexion si l'option « Se souvenir de mon email » est active.
+  - Mémorisation sécurisée de l'adresse email avec conservation lors de la déconnexion si l'option correspondante est active.
 - **Programmation en Attente & Cartes d'Accueil Synchronisées** :
   - Persistance granulaire du bureau ciblé (`requested_workspaces` et `requested_workspace_names`) pour chaque date programmée en attente.
   - Remplacement de l'action « Bloquer » par « Supprimer » sur les cartes d'accueil de réservation en attente, permettant une annulation limpide.
@@ -105,39 +109,27 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 - **Navigation Flexible & Gestion des Week-ends** :
   - Navigation jour par jour par flèches `<` et `>` continue sans sauter les samedis et dimanches, même lorsque l'affichage compact des week-ends est coché.
   - Respect strict du paramètre utilisateur autorisant ou bloquant les réservations de poste les samedis et dimanches.
-- **Formulaire Web Renforcé & Multi-Plateforme** :
-  - Formulaire de connexion Web (`Form` et `TextFormField`) avec validation stricte par expression régulière de l'email et du mot de passe (minimum 6 caractères) bloquant tout appel réseau invalide.
-  - Détection multi-plateforme des mises à jour : téléchargement direct de l'archive ZIP portable sous Windows et désactivation complète du vérificateur sur le Web (`kIsWeb`).
+- **Mises à jour Multi-Plateformes** :
+  - Détection multi-plateforme des mises à jour : installation directe d'APK sous Android et téléchargement de l'archive ZIP portable sous Windows.
   - Calcul déterministe de l'index des onglets dans les paramètres évitant les décalages ou erreurs d'index hors limites (`RangeError`).
 
 ### Correctifs & Robustesse
-- **Cohérence Web & Paramètres** : Masquage automatique de la bannière de rythme de présence sur le Web en l'absence de rythme configuré, éliminant les références à l'onglet Automate non disponible sur navigateur.
 - **Qualité de Code & Suite de Tests Automatisée** : Zéro avertissement d'analyse statique (`flutter analyze`), prise en charge robuste des environnements de test headless VM sous Windows, et suite de tests unitaires et d'intégration validée à 100%.
 
 ## [1.5.1] - 2026-10-10
 
-### Nouveautés
-- **Connexion Web Directe** : Possibilité de se connecter directement sur la version Web (ordinateur, iPhone, iPad) avec son email et son mot de passe secondaire espace de travail via un nouveau Worker d'authentification PKCE dédié, sans déconnecter la session PC ou Android existante.
-- **Chiffrement de Bout en Bout (AES-256)** : Les identifiants envoyés depuis la version Web vers le Worker sont désormais sur-chiffrés en AES-256-CBC avec un vecteur d'initialisation aléatoire et une protection anti-rejeu (timestamp de 5 minutes).
-- **QR Code Universel & Mode Passe-Plat** : Le bouton de couplage QR Code est désormais accessible aussi bien sur la version Web que dès l'écran de configuration initiale (`SetupScreen`), permettant d'utiliser un PC comme simple passe-plat sans avoir à configurer de bureau au préalable.
-
-### Correctifs & UX
+### Nouveautés & UX
 - **Déconnexion à l'Initialisation** : Ajout du bouton de déconnexion en haut à droite de l'écran de configuration initiale (`SetupScreen`) afin de pouvoir changer de compte à tout moment.
-- **Redirection Intelligente post-QR Code** : Scanner un QR Code généré sans bureau pré-sélectionné ouvre désormais automatiquement l'assistant de configuration (`SetupScreen`) sur l'appareil cible.
-- **Optimisation CI/CD** : Retrait de la compilation iOS inutilisée du workflow de Release GitHub Actions pour diviser par 4 le temps de génération des versions.
+- **Optimisation CI/CD** : Retrait de la compilation iOS inutilisée du workflow de Release GitHub Actions pour réduire fortement le temps de génération des versions.
 
 ## [1.5.0] - 2026-10-08
 
 ### Nouveautés
-- **Web & PC Sync** : Support de la version Web (AutoFlex Web) avec un système de couplage par QR Code ultra-rapide depuis l'application PC.
-- **Multi-Plateforme** : Unification de l'interface pour supporter simultanément Android, Windows et Web.
-- **CI/CD** : Déploiement automatique dual (PROD et RECETTE) sur GitHub Pages selon la branche Git.
+- **Multi-Plateforme Native** : Unification de l'interface pour supporter simultanément Android et Windows.
 - **Portable Windows** : Génération automatique d'une archive .zip sans installation pour Windows à chaque Release.
 
 ### Correctifs
-- **Sécurité des Tokens** : Sécurisation du flux de transfert des tokens (Kamikaze) pour éviter la révocation de session par l'IDP de AutoFlex lors d'un conflit Web/PC.
-- **Favoris Web/Mobile** : Correction d'un bug majeur empêchant les collègues favoris d'apparaître sur le plan 2D au premier démarrage.
-- **Routeur Web** : Nettoyage physique de l'URL via l'API History HTML5 pour empêcher la réutilisation de vieux tokens ou des boucles de déconnexion infinies.
+- **Favoris au démarrage** : Correction d'un bug majeur empêchant les collègues favoris d'apparaître sur le plan 2D au premier démarrage.
 
 ## [1.4.2] - 2026-10-06
 
@@ -154,7 +146,7 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 ### Nouveautés
 - **Réservation pour un collègue** : Possibilité de réserver manuellement un bureau pour quelqu'un d'autre directement depuis l'application (gère intelligemment les collègues internes et les invités externes).
 - **Plan d'équipe 2D Interactif** : Nouvelle vue "Où est mon équipe ?" permettant de visualiser en direct le placement des collaborateurs sur un plan de l'étage interactif (avec zoom, déplacement et filtrage).
-- **Système de Réservation à l'avance (Automate)** : Possibilité de placer des réservations "En attente" pour les dates lointaines. Un automate en arrière-plan se chargera de valider la réservation dès que la limite des 13 jours de l'API de réservation sera levée.
+- **Système de Réservation à l'avance (Automate)** : Possibilité de placer des réservations "En attente" pour les dates lointaines. Un automate en arrière-plan se chargera de valider la réservation dès que la limite des 13 jours de l'API sera levée.
 - **Gestion Avancée des Favoris** : Ajout d'un bouton étoile sur l'écran d'accueil pour gérer ses collègues favoris. Les favoris apparaissent en priorité dans les résultats de recherche et sont mis en évidence sur le plan 2D.
 - **Réglage de l'Accessibilité (UI Scale)** : Ajout d'une option interne permettant de forcer et de choisir la taille globale de l'interface et des textes, indépendamment des réglages parfois trop grands du téléphone.
 
@@ -244,10 +236,10 @@ Toutes les modifications notables de ce projet seront documentées dans ce fichi
 - **Refonte Interface** : Nouvelle navigation par onglets (`BottomNavigationBar`) séparant proprement le Tableau de bord, le Calendrier et les Paramètres.
 - **Assistant de Configuration (`Stepper`)** : Refonte de la sélection du bureau (Bâtiment > Étage > Zone > Place) avec barres de recherche pour filtrer les immenses listes.
 - **Personnalisation** : Ajout du support complet du Mode Sombre et sélection parmi 5 thèmes de couleurs premium.
-- **Smart Sync** : L'application scanne et synchronise intelligemment les 14 prochains jours sans spammer l'API de AutoFlex.
+- **Smart Sync** : L'application scanne et synchronise intelligemment les 14 prochains jours sans spammer l'API distante.
 
 ### Correctifs
-- **API** : Mise à jour des endpoints AutoFlex (`/workspaces/all` et `/buildings`) pour s'aligner sur les changements de leur infrastructure.
+- **API** : Mise à jour des endpoints (`/workspaces/all` et `/buildings`) pour s'aligner sur les changements d'infrastructure du serveur.
 
 ## [1.0.0] - 2026-09-15
 

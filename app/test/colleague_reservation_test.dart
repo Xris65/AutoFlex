@@ -46,7 +46,7 @@ void main() {
       expect(restored, equals(colleague));
     });
 
-    test('fromJson handles partial JSON and alternative AutoFlex keys', () {
+    test('fromJson handles partial JSON and alternative API keys', () {
       final jsonMinimal = {
         'id': 'usr-202',
         'displayName': 'Alexandre Dumas',

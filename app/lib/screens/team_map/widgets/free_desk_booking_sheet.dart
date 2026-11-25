@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../utils/date_helpers.dart';
 import '../../../utils/workspace_helpers.dart';
@@ -273,60 +272,44 @@ class FreeDeskBookingSheet extends StatelessWidget {
               ),
               const SizedBox(height: 8),
             ] else if (isBeyond13Days) ...<Widget>[
-              if (!kIsWeb) ...<Widget>[
-                FilledButton.icon(
-                  key: const ValueKey('program_desk_button'),
-                  icon: const Icon(Icons.schedule_rounded),
-                  label: const Text('Programmer ce bureau (En attente)'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    onProgramInAdvance();
-                  },
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  key: const ValueKey('reserve_for_colleague_beyond13_button'),
-                  icon: const Icon(Icons.person_add_alt_1_rounded),
-                  label: const Text('Réserver pour un collègue'),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: null,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'La réservation pour un collègue est limitée à J+13.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.error,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-              ] else ...<Widget>[
-                _InfoBanner(
-                  backgroundColor: Colors.blueGrey.withValues(alpha: 0.15),
-                  borderColor: Colors.blueGrey.shade400.withValues(alpha: 0.5),
-                  icon: Icons.info_outline,
-                  iconColor: Colors.blueGrey.shade700,
-                  text:
-                      "La réservation directe n'est pas encore ouverte pour cette date (créneaux ouverts jusqu'à 13 jours à l'avance).",
-                  textStyle: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.85),
+              FilledButton.icon(
+                key: const ValueKey('program_desk_button'),
+                icon: const Icon(Icons.schedule_rounded),
+                label: const Text('Programmer ce bureau (En attente)'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                const SizedBox(height: 16),
-              ],
+                onPressed: () {
+                  Navigator.pop(context);
+                  onProgramInAdvance();
+                },
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: const ValueKey('reserve_for_colleague_beyond13_button'),
+                icon: const Icon(Icons.person_add_alt_1_rounded),
+                label: const Text('Réserver pour un collègue'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: null,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'La réservation pour un collègue est limitée à J+13.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: theme.colorScheme.error,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
             ] else ...<Widget>[
               FilledButton.icon(
                 key: const ValueKey('reserve_for_me_button'),
@@ -361,24 +344,22 @@ class FreeDeskBookingSheet extends StatelessWidget {
               ),
               const SizedBox(height: 8),
             ],
-            if (!kIsWeb) ...<Widget>[
-              OutlinedButton.icon(
-                key: const ValueKey('automate_desk_button'),
-                icon: const Icon(Icons.auto_mode_rounded),
-                label: const Text('Automatiser ce bureau'),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+            OutlinedButton.icon(
+              key: const ValueKey('automate_desk_button'),
+              icon: const Icon(Icons.auto_mode_rounded),
+              label: const Text('Automatiser ce bureau'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                onPressed: () {
-                  Navigator.pop(context);
-                  onOpenAutomation(wsId, deskName);
-                },
               ),
-              const SizedBox(height: 8),
-            ],
+              onPressed: () {
+                Navigator.pop(context);
+                onOpenAutomation(wsId, deskName);
+              },
+            ),
+            const SizedBox(height: 8),
             TextButton(
               key: const ValueKey('close_free_desk_sheet_button'),
               onPressed: () => Navigator.pop(context),

@@ -2,34 +2,27 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import '../api_service.dart';
-import '../services/profile_sync_service.dart';
 import '../storage_service.dart';
-import '../token_crypto.dart';
 import '../utils/error_sanitizer.dart';
-import '../utils/html_helper.dart';
 import '../utils/windows_webview_helper.dart';
 import 'home_screen.dart';
 import 'setup_screen.dart';
 
-/// Shows the real AutoFlex login page.
-/// - Android / iOS: webview_flutter
-/// - Windows: webview_windows (WebView2 / Edge), with graceful fallback to direct PKCE form
-/// - Web: Direct Email + Password login via Cloudflare PKCE Worker (or `#token=` / `?token=` QR URL)
+/// Shows the official booking login page (`my.roomz.io` / `login.roomz.io`)
+/// inside a native WebView:
+/// - Android / iOS: `webview_flutter`
+/// - Windows: `webview_windows` (Edge WebView2)
 class LoginScreen extends StatefulWidget {
-  final bool ignoreUrlToken;
-  final bool forceWebLayout;
   final StorageService? storageService;
-  final FlexApiService? apiService;
+
+  @visibleForTesting
+  final WindowsWebViewHelper Function()? windowsWebViewFactory;
 
   const LoginScreen({
     super.key,
-    this.ignoreUrlToken = false,
-    this.forceWebLayout = false,
     this.storageService,
-    this.apiService,
+    this.windowsWebViewFactory,
   });
 
   @override
@@ -38,19 +31,9 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   late final StorageService _storage;
-  late final FlexApiService _api;
   bool _extracting = false;
   bool _windowsReady = false;
-  bool _useDirectFormFallback = false;
-
-  // Web / direct login form controllers & state
-  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  final TextEditingController _emailController = TextEditingController();
-  final TextEditingController _passwordController = TextEditingController();
-  bool _rememberEmail = true;
-  bool _webLoggingIn = false;
-  bool _obscurePassword = true;
-  String? _webError;
+  String? _initError;
 
   static const String _startUrl = 'https://my.roomz.io';
 
@@ -74,19 +57,18 @@ class _LoginScreenState extends State<LoginScreen> {
   // Android / iOS controller
   WebViewController? _androidController;
 
-  // Windows controller wrapper (isolated from WebAssembly via conditional import)
+  // Windows controller wrapper
   WindowsWebViewHelper? _windowsHelper;
   StreamSubscription<String>? _windowsUrlSub;
   StreamSubscription<void>? _windowsLoadingSub;
   String _currentWindowsUrl = '';
 
   bool get _isMobileWebViewPlatform =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   bool get _isWindowsPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+      defaultTargetPlatform == TargetPlatform.windows;
 
   static bool _isOfficialAuthHost(String url) {
     final Uri? uri = Uri.tryParse(url);
@@ -99,243 +81,33 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _storage = widget.storageService ?? StorageService();
-    _api = widget.apiService ?? FlexApiService();
-    if (kIsWeb || widget.forceWebLayout) {
-      _initWeb();
-    } else if (_isMobileWebViewPlatform) {
-      _initAndroid();
+    _initPlatformWebView();
+  }
+
+  void _initPlatformWebView() {
+    if (_isMobileWebViewPlatform) {
+      unawaited(_initAndroid());
     } else if (_isWindowsPlatform) {
-      _initWindows();
+      unawaited(_initWindows());
     }
   }
 
-  Future<void> _initWeb() async {
-    if (widget.ignoreUrlToken) {
-      // Clear only expired/invalid auth tokens without wiping configured desks/rules/favorites
-      await _storage.clearTokens();
-    } else {
-      await _checkWebToken();
-    }
-    if (mounted) {
-      await _loadRememberedEmail();
-    }
-  }
+  Future<void> _retryInit() async {
+    await _windowsUrlSub?.cancel();
+    await _windowsLoadingSub?.cancel();
+    _windowsUrlSub = null;
+    _windowsLoadingSub = null;
+    _windowsHelper?.dispose();
+    _windowsHelper = null;
+    _androidController = null;
 
-  Future<void> _loadRememberedEmail() async {
-    final bool remember = await _storage.getRememberEmail();
     if (!mounted) return;
-    setState(() => _rememberEmail = remember);
-    if (remember) {
-      final String? email = await _storage.getSavedEmail();
-      if (!mounted) return;
-      if (email != null && email.isNotEmpty && _emailController.text.isEmpty) {
-        _emailController.text = email;
-      }
-    }
-  }
-
-  // ── Initialisation ────────────────────────────────────────────────────────
-
-  static Map<String, String> _extractWebPairingParams(Uri uri) {
-    final String fallbackHash = getWebRawFragment();
-    final String rawFragment =
-        uri.fragment.isNotEmpty ? uri.fragment : fallbackHash;
-    if (rawFragment.isNotEmpty) {
-      String normalized = rawFragment;
-      if (normalized.startsWith('#')) {
-        normalized = normalized.substring(1);
-      }
-      if (normalized.startsWith('/?')) {
-        normalized = normalized.substring(2);
-      } else if (normalized.startsWith('/')) {
-        normalized = normalized.substring(1);
-      } else if (normalized.startsWith('?')) {
-        normalized = normalized.substring(1);
-      }
-      try {
-        final Map<String, String> fragmentParams =
-            Uri.splitQueryString(normalized);
-        final String? fragmentBundle = fragmentParams['bundle'];
-        final String? fragmentToken = fragmentParams['token'];
-        if ((fragmentBundle != null && fragmentBundle.isNotEmpty) ||
-            (fragmentToken != null && fragmentToken.isNotEmpty)) {
-          return fragmentParams;
-        }
-      } catch (_) {
-        // Fallback to queryParameters if fragment is not query-formatted
-      }
-    }
-    return uri.queryParameters;
-  }
-
-  Future<void> _navigateAfterWebPairing() async {
-    final String? currentWsId = await _storage.getWorkspaceId();
-    if (!mounted) return;
-    if (currentWsId != null && currentWsId.isNotEmpty) {
-      Navigator.of(context).pushReplacement<void, void>(
-        MaterialPageRoute<void>(
-          builder: (_) => const HomeScreen(),
-          settings: const RouteSettings(name: '/'),
-        ),
-      );
-      return;
-    }
-
-    String? accessToken;
-    try {
-      accessToken = await _api.refreshMyToken(force: true);
-    } catch (_) {
-      accessToken = null;
-    }
-    if (!mounted) return;
-    if (accessToken != null && accessToken.isNotEmpty) {
-      Navigator.of(context).pushReplacement<void, void>(
-        MaterialPageRoute<void>(
-          builder: (_) => SetupScreen(accessToken: accessToken!),
-          settings: const RouteSettings(name: '/'),
-        ),
-      );
-    } else {
-      Navigator.of(context).pushReplacement<void, void>(
-        MaterialPageRoute<void>(
-          builder: (_) => const HomeScreen(),
-          settings: const RouteSettings(name: '/'),
-        ),
-      );
-    }
-  }
-
-  Future<void> _checkWebToken() async {
-    final Map<String, String> params = _extractWebPairingParams(Uri.base);
-    final String? bundleEncrypted = params['bundle'];
-
-    if (bundleEncrypted != null && bundleEncrypted.isNotEmpty) {
-      clearWebUrl();
-
-      final ProfileImportResult result = await ProfileSyncService.importBundle(
-        bundleEncrypted,
-        _storage,
-        applyAuthToken: true,
-      );
-      if (!result.success) {
-        await _storage.clearTokens();
-        return;
-      }
-
-      final String? refreshToken = await _storage.getRefreshToken();
-      if (!mounted) return;
-      if (refreshToken != null && refreshToken.isNotEmpty) {
-        await _navigateAfterWebPairing();
-      }
-      return;
-    }
-
-    final String? tokenEncrypted = params['token'];
-
-    if (tokenEncrypted != null && tokenEncrypted.isNotEmpty) {
-      // Extract everything BEFORE clearing the URL
-      final String? bId = params['b'];
-      final String? fId = params['f'];
-      final String? wId = params['w'];
-      final String? wName = params['wn'];
-
-      // Clean URL in browser address bar immediately before any async processing
-      clearWebUrl();
-
-      // 1. Decrypt token
-      final String? token =
-          await TokenCryptoService.decryptToken(tokenEncrypted);
-      if (token == null) {
-        await _storage.clearTokens();
-        return;
-      }
-
-      // 2. Extract workspace context if present
-      if (bId != null && bId.isNotEmpty) await _storage.saveBuildingId(bId);
-      if (fId != null && fId.isNotEmpty) await _storage.saveFloorId(fId);
-      if (wId != null && wId.isNotEmpty) await _storage.saveWorkspaceId(wId);
-
-      // Also restore workspace display name
-      if (wName != null && wName.isNotEmpty) {
-        String decodedName = wName;
-        if (wName.contains('%')) {
-          try {
-            decodedName = Uri.decodeComponent(wName);
-          } catch (_) {
-            decodedName = wName;
-          }
-        }
-        await _storage.saveWorkspaceName(decodedName);
-      }
-
-      // 3. Save refresh token
-      await _storage.saveRefreshToken(token);
-      if (!mounted) return;
-      await _navigateAfterWebPairing();
-    }
-    // Never wipe configured workspaces, automation rules, or favorites when opening LoginScreen without a URL token!
-  }
-
-  Future<void> _handleWebLogin() async {
-    setState(() => _webError = null);
-
-    if (_formKey.currentState == null || !_formKey.currentState!.validate()) {
-      return;
-    }
-
-    final String email = _emailController.text.trim();
-    final String password = _passwordController.text;
-
     setState(() {
-      _webLoggingIn = true;
+      _initError = null;
+      _windowsReady = false;
+      _extracting = false;
     });
-
-    try {
-      final String? accessToken = await _api.login(email, password);
-
-      if (!mounted) return;
-
-      if (accessToken == null || accessToken.isEmpty) {
-        setState(() {
-          _webLoggingIn = false;
-          _webError = 'Email ou mot de passe espace de travail incorrect.';
-        });
-        return;
-      }
-
-      await _storage.saveRememberEmail(_rememberEmail);
-      if (_rememberEmail) {
-        await _storage.saveSavedEmail(email);
-      } else {
-        await _storage.clearSavedEmail();
-      }
-
-      final String? currentWsId = await _storage.getWorkspaceId();
-      if (!mounted) return;
-
-      if (currentWsId != null && currentWsId.isNotEmpty) {
-        Navigator.of(context).pushReplacement<void, void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const HomeScreen(),
-            settings: const RouteSettings(name: '/'),
-          ),
-        );
-      } else {
-        Navigator.of(context).pushReplacement<void, void>(
-          MaterialPageRoute<void>(
-            builder: (_) => SetupScreen(accessToken: accessToken),
-            settings: const RouteSettings(name: '/'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _webLoggingIn = false;
-          _webError = ErrorSanitizer.sanitize(e);
-        });
-      }
-    }
+    _initPlatformWebView();
   }
 
   Future<void> _initAndroid() async {
@@ -360,16 +132,20 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _useDirectFormFallback = true;
-          _webError = ErrorSanitizer.sanitize(e);
+          _androidController = null;
+          _initError = ErrorSanitizer.sanitize(
+            e,
+            fallback:
+                "Impossible d'initialiser la vue de connexion.",
+          );
         });
-        await _loadRememberedEmail();
       }
     }
   }
 
   Future<void> _initWindows() async {
-    final WindowsWebViewHelper helper = WindowsWebViewHelper();
+    final WindowsWebViewHelper helper =
+        widget.windowsWebViewFactory?.call() ?? WindowsWebViewHelper();
     _windowsHelper = helper;
     try {
       await helper.initialize();
@@ -385,7 +161,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _currentWindowsUrl = url;
       });
 
-      // Trigger extraction when a page finishes loading on a verified espace de travail host
+      // Trigger extraction when a page finishes loading on a verified auth host
       await _windowsLoadingSub?.cancel();
       _windowsLoadingSub = helper.onNavigationCompleted.listen((void _) {
         if (_isOfficialAuthHost(_currentWindowsUrl)) {
@@ -397,8 +173,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         setState(() => _windowsReady = true);
       }
-    } catch (_) {
-      // Graceful fallback when Edge WebView2 Runtime is missing or blocked (e.g. enterprise PC)
+    } catch (e) {
       await _windowsUrlSub?.cancel();
       await _windowsLoadingSub?.cancel();
       _windowsUrlSub = null;
@@ -407,9 +182,13 @@ class _LoginScreenState extends State<LoginScreen> {
       _windowsHelper = null;
       if (!mounted) return;
       setState(() {
-        _useDirectFormFallback = true;
+        _windowsReady = false;
+        _initError = ErrorSanitizer.sanitize(
+          e,
+          fallback:
+              'Edge WebView2 est indisponible. Vérifiez que Microsoft Edge WebView2 Runtime est installé puis réessayez.',
+        );
       });
-      await _loadRememberedEmail();
     }
   }
 
@@ -495,8 +274,6 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _windowsUrlSub?.cancel();
     _windowsLoadingSub?.cancel();
-    _emailController.dispose();
-    _passwordController.dispose();
     _windowsHelper?.dispose();
     super.dispose();
   }
@@ -507,14 +284,14 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Connexion AutoFlex'),
+        title: const Text('Connexion à votre compte'),
       ),
       body: _buildBody(),
     );
   }
 
   Widget _buildBody() {
-    if (kIsWeb || widget.forceWebLayout || _useDirectFormFallback) {
+    if (_initError != null) {
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -523,195 +300,56 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Form(
-                  key: _formKey,
-                  child: AutofillGroup(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        const Icon(
-                          Icons.lock_person_rounded,
-                          size: 56,
-                          color: Colors.blue,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Connexion AutoFlex',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Connectez-vous avec votre email et votre mot de passe espace de travail.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey, fontSize: 13),
-                        ),
-                        const SizedBox(height: 24),
-                        TextFormField(
-                          controller: _emailController,
-                          keyboardType: TextInputType.emailAddress,
-                          autofillHints: const <String>[
-                            AutofillHints.username,
-                            AutofillHints.email,
-                          ],
-                          textInputAction: TextInputAction.next,
-                          validator: (String? value) {
-                            final String val = (value ?? '').trim();
-                            if (val.isEmpty ||
-                                !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                    .hasMatch(val)) {
-                              return 'Veuillez saisir une adresse email valide.';
-                            }
-                            return null;
-                          },
-                          decoration: const InputDecoration(
-                            labelText: 'Email professionnel',
-                            prefixIcon: Icon(Icons.email_outlined),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: _passwordController,
-                          obscureText: _obscurePassword,
-                          autofillHints: const <String>[AutofillHints.password],
-                          textInputAction: TextInputAction.done,
-                          onFieldSubmitted: (String _) {
-                            if (!_webLoggingIn) {
-                              _handleWebLogin();
-                            }
-                          },
-                          validator: (String? value) {
-                            final String val = (value ?? '').trim();
-                            if (val.isEmpty) {
-                              return 'Veuillez saisir votre mot de passe.';
-                            }
-                            if (val.length < 6) {
-                              return 'Le mot de passe doit contenir au moins 6 caractères.';
-                            }
-                            return null;
-                          },
-                          decoration: InputDecoration(
-                            labelText: 'Mot de passe espace de travail',
-                            prefixIcon: const Icon(Icons.key_outlined),
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
-                              ),
-                              onPressed: () {
-                                setState(
-                                  () => _obscurePassword = !_obscurePassword,
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        CheckboxListTile(
-                          value: _rememberEmail,
-                          onChanged: (bool? val) {
-                            setState(() => _rememberEmail = val ?? false);
-                          },
-                          title: const Text(
-                            'Se souvenir de mon email',
-                            style: TextStyle(fontSize: 14),
-                          ),
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          dense: true,
-                        ),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () {
-                              launchUrl(
-                                Uri.parse(
-                                  'https://login.roomz.io/forgot-password',
-                                ),
-                                mode: LaunchMode.externalApplication,
-                              );
-                            },
-                            child: const Text(
-                              'Créer / Réinitialiser mon mot de passe espace de travail',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                          ),
-                        ),
-                        if (_webError != null) ...<Widget>[
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.red.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.redAccent),
-                            ),
-                            child: Text(
-                              _webError!,
-                              style: const TextStyle(
-                                color: Colors.redAccent,
-                                fontSize: 13,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          height: 48,
-                          child: ElevatedButton(
-                            onPressed: _webLoggingIn ? null : _handleWebLogin,
-                            child: _webLoggingIn
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Text(
-                                    'Se connecter',
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        const Divider(),
-                        const SizedBox(height: 8),
-                        const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            Icon(
-                              Icons.qr_code_scanner,
-                              size: 16,
-                              color: Colors.grey,
-                            ),
-                            SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                'Vous pouvez aussi scanner le QR Code depuis l\'application PC.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      size: 56,
+                      color: Colors.redAccent,
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Connexion impossible',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _initError!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.75),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'La connexion s\'effectue uniquement via la page officielle login.roomz.io dans la WebView intégrée.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.6),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      key: const ValueKey<String>('login_retry_button'),
+                      onPressed: _retryInit,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Réessayer'),
+                    ),
+                  ],
                 ),
               ),
             ),

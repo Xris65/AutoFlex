@@ -13,7 +13,7 @@ class FunLoadingWidget extends StatefulWidget {
 class _FunLoadingWidgetState extends State<FunLoadingWidget> {
   final List<String> _messages = [
     "Démarrage d'AutoFlex...",
-    "Connexion aux serveurs AutoFlex...",
+    "Connexion au serveur de réservation...",
     "Vérification des places disponibles...",
     "Préparation de votre bureau...",
     "Réchauffement de la machine à café...",

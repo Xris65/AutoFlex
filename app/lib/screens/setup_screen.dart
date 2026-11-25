@@ -4,7 +4,6 @@ import '../api_service.dart';
 import '../storage_service.dart';
 import '../utils/error_sanitizer.dart';
 import '../utils/workspace_helpers.dart';
-import '../widgets/web_pairing_dialog.dart';
 import '../widgets/workspace_map_viewer.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
@@ -205,7 +204,7 @@ class _SetupScreenState extends State<SetupScreen> {
           _loadingSites = false;
           if (sites.isEmpty) {
             _errorMessage =
-                'Aucun bâtiment trouvé. Vérifiez votre compte professionnel.';
+                'Aucun bâtiment trouvé. Vérifiez votre compte.';
           } else {
             _errorMessage = null;
           }
@@ -525,21 +524,10 @@ class _SetupScreenState extends State<SetupScreen> {
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil<void>(
       MaterialPageRoute<void>(
-        builder: (_) => const LoginScreen(ignoreUrlToken: true),
+        builder: (_) => const LoginScreen(),
         settings: const RouteSettings(name: '/'),
       ),
       (Route<dynamic> route) => false,
-    );
-  }
-
-  Future<void> _showWebPairing() async {
-    await showWebPairingDialog(
-      context,
-      storage: _storage,
-      siteId: _selectedSite?['id']?.toString(),
-      floorId: _selectedFloor?['id']?.toString(),
-      workspaceId: _selectedWorkspace?['id']?.toString(),
-      workspaceName: _selectedWorkspace?['name']?.toString(),
     );
   }
 
@@ -571,11 +559,6 @@ class _SetupScreenState extends State<SetupScreen> {
         actions: widget.pickOnly
             ? null
             : <Widget>[
-                IconButton(
-                  icon: const Icon(Icons.qr_code_scanner),
-                  tooltip: 'Lier un appareil Web',
-                  onPressed: _showWebPairing,
-                ),
                 IconButton(
                   icon: const Icon(Icons.logout),
                   tooltip: 'Se déconnecter',

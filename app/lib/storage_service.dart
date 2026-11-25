@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,14 +26,17 @@ class _PrefsStore implements ReservationPrefsBackend {
 
   Future<SharedPreferences> _legacy() => SharedPreferences.getInstance();
 
-  SharedPreferencesAsync _async() => SharedPreferencesAsync();
+  Future<SharedPreferencesAsync> _readyAsync() async {
+    await StorageService.ensureLegacyPrefsMigrated();
+    return SharedPreferencesAsync();
+  }
 
   @override
   Future<String?> getString(String key) async {
     if (_useTestPrefs) {
       return (await _legacy()).getString(key);
     }
-    return _async().getString(key);
+    return (await _readyAsync()).getString(key);
   }
 
   @override
@@ -43,14 +45,14 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).setString(key, value);
       return;
     }
-    await _async().setString(key, value);
+    await (await _readyAsync()).setString(key, value);
   }
 
   Future<bool?> getBool(String key) async {
     if (_useTestPrefs) {
       return (await _legacy()).getBool(key);
     }
-    return _async().getBool(key);
+    return (await _readyAsync()).getBool(key);
   }
 
   Future<void> setBool(String key, bool value) async {
@@ -58,14 +60,14 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).setBool(key, value);
       return;
     }
-    await _async().setBool(key, value);
+    await (await _readyAsync()).setBool(key, value);
   }
 
   Future<int?> getInt(String key) async {
     if (_useTestPrefs) {
       return (await _legacy()).getInt(key);
     }
-    return _async().getInt(key);
+    return (await _readyAsync()).getInt(key);
   }
 
   Future<void> setInt(String key, int value) async {
@@ -73,14 +75,14 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).setInt(key, value);
       return;
     }
-    await _async().setInt(key, value);
+    await (await _readyAsync()).setInt(key, value);
   }
 
   Future<double?> getDouble(String key) async {
     if (_useTestPrefs) {
       return (await _legacy()).getDouble(key);
     }
-    return _async().getDouble(key);
+    return (await _readyAsync()).getDouble(key);
   }
 
   Future<void> setDouble(String key, double value) async {
@@ -88,7 +90,7 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).setDouble(key, value);
       return;
     }
-    await _async().setDouble(key, value);
+    await (await _readyAsync()).setDouble(key, value);
   }
 
   @override
@@ -96,7 +98,7 @@ class _PrefsStore implements ReservationPrefsBackend {
     if (_useTestPrefs) {
       return (await _legacy()).getStringList(key);
     }
-    return _async().getStringList(key);
+    return (await _readyAsync()).getStringList(key);
   }
 
   @override
@@ -105,14 +107,14 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).setStringList(key, value);
       return;
     }
-    await _async().setStringList(key, value);
+    await (await _readyAsync()).setStringList(key, value);
   }
 
   Future<bool> containsKey(String key) async {
     if (_useTestPrefs) {
       return (await _legacy()).containsKey(key);
     }
-    return _async().containsKey(key);
+    return (await _readyAsync()).containsKey(key);
   }
 
   // ignore: unused_element
@@ -122,7 +124,7 @@ class _PrefsStore implements ReservationPrefsBackend {
       if (allowList == null) return keys;
       return keys.where(allowList.contains).toSet();
     }
-    return _async().getKeys(allowList: allowList);
+    return (await _readyAsync()).getKeys(allowList: allowList);
   }
 
   @override
@@ -131,7 +133,7 @@ class _PrefsStore implements ReservationPrefsBackend {
       await (await _legacy()).remove(key);
       return;
     }
-    await _async().remove(key);
+    await (await _readyAsync()).remove(key);
   }
 
   Future<void> clear({Set<String>? allowList}) async {
@@ -146,13 +148,15 @@ class _PrefsStore implements ReservationPrefsBackend {
       }
       return;
     }
-    await _async().clear(allowList: allowList);
+    await (await _readyAsync()).clear(allowList: allowList);
   }
 
   Future<void> reload() async {
     if (_useTestPrefs) {
       await (await _legacy()).reload();
+      return;
     }
+    await StorageService.ensureLegacyPrefsMigrated();
     // SharedPreferencesAsync reads directly from platform storage with no cache.
   }
 }
@@ -180,13 +184,27 @@ class StorageService {
               ),
             ),
         _useSecureStorage =
-            secureStorage != null || kIsWeb || !_isFlutterTestEnvironment(),
+            secureStorage != null || !_isFlutterTestEnvironment(),
         _reservationStore = reservationStore ?? _defaultReservationStore;
 
   ReservationStore get reservationStore => _reservationStore;
 
+  static const String legacyMigrationDoneKey = 'legacy_prefs_migrated_v2';
+
+  static Future<void>? _migrationInFlight;
+
+  @visibleForTesting
+  static bool forceAsyncPrefsForTesting = false;
+
+  @visibleForTesting
+  static void resetLegacyMigrationForTesting() {
+    _migrationInFlight = null;
+  }
+
+  static bool isFlutterTestEnvironment() => _isFlutterTestEnvironment();
+
   static bool _isFlutterTestEnvironment() {
-    if (kIsWeb) return false;
+    if (forceAsyncPrefsForTesting) return false;
     if (const bool.fromEnvironment('FLUTTER_TEST')) return true;
     try {
       final bindingType = WidgetsBinding.instance.runtimeType.toString();
@@ -197,11 +215,94 @@ class StorageService {
     return Zone.current[#test.invoker] != null;
   }
 
+  /// Idempotently migrates v1.7.0 [SharedPreferences] keys to
+  /// [SharedPreferencesAsync] on the first v2.0.0+ run without overwriting any
+  /// keys already written in the async store.
+  static Future<void> ensureLegacyPrefsMigrated({
+    SharedPreferences? legacyPrefsOverride,
+    SharedPreferencesAsync? asyncPrefsOverride,
+  }) {
+    if (_isFlutterTestEnvironment() &&
+        legacyPrefsOverride == null &&
+        asyncPrefsOverride == null) {
+      return Future<void>.value();
+    }
+    final Future<void>? inFlight = _migrationInFlight;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final Future<void> run = _migrateLegacyPrefsInternal(
+      legacyPrefsOverride: legacyPrefsOverride,
+      asyncPrefsOverride: asyncPrefsOverride,
+    ).catchError((Object error, StackTrace stackTrace) {
+      _migrationInFlight = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _migrationInFlight = run;
+    return run;
+  }
+
+  static Future<void> _migrateLegacyPrefsInternal({
+    SharedPreferences? legacyPrefsOverride,
+    SharedPreferencesAsync? asyncPrefsOverride,
+  }) async {
+    final SharedPreferencesAsync asyncPrefs =
+        asyncPrefsOverride ?? SharedPreferencesAsync();
+    if (await asyncPrefs.getBool(legacyMigrationDoneKey) == true) {
+      return;
+    }
+
+    final SharedPreferences legacyPrefs =
+        legacyPrefsOverride ?? await SharedPreferences.getInstance();
+    await legacyPrefs.reload();
+
+    final Set<String> legacyKeys = legacyPrefs.getKeys();
+    if (legacyKeys.isNotEmpty) {
+      final Set<String> existingAsyncKeys = await asyncPrefs.getKeys();
+      for (final String key in legacyKeys) {
+        if (key == legacyMigrationDoneKey) {
+          continue;
+        }
+        // Do not overwrite any preference already configured in v2.0.0, while
+        // still copying missing legacy reservation keys so ReservationStore
+        // can reconcile them into reservations_v2.
+        if (existingAsyncKeys.contains(key)) {
+          continue;
+        }
+        final Object? value = legacyPrefs.get(key);
+        if (value == null) {
+          continue;
+        }
+        try {
+          if (value is bool) {
+            await asyncPrefs.setBool(key, value);
+          } else if (value is int) {
+            await asyncPrefs.setInt(key, value);
+          } else if (value is double) {
+            await asyncPrefs.setDouble(key, value);
+          } else if (value is String) {
+            await asyncPrefs.setString(key, value);
+          } else if (value is List<Object?>) {
+            final List<String> stringList = value is List<String>
+                ? List<String>.from(value)
+                : value.cast<String>().toList();
+            await asyncPrefs.setStringList(key, stringList);
+          }
+        } catch (_) {
+          // Isolate per-key failures (e.g. Android DataStore rejecting strings
+          // with special internal prefixes) so all other keys still migrate.
+        }
+      }
+    }
+
+    await asyncPrefs.setBool(legacyMigrationDoneKey, true);
+  }
+
   static const String _refreshTokenKey = 'refresh_token';
   static const String _rememberEmailKey = 'remember_email';
   static const String _savedEmailKey = 'saved_email';
   static const String _mapSelectedFloorIdKey = 'map_selected_floor_id';
-  static const int _maxFloorCacheEntries = 12;
+  static const int _maxFloorCacheEntries = 24;
 
   /// Strictly volatile RAM-only fallback when secure storage is blocked/locked.
   /// Never persisted in plaintext to SharedPreferences.
@@ -237,6 +338,7 @@ class StorageService {
 
   /// Clears in-memory caches and reloads SharedPreferences from disk.
   Future<void> reloadFromDisk() async {
+    await ensureLegacyPrefsMigrated();
     clearMemoryCache();
     await _prefs.reload();
   }
@@ -1242,6 +1344,15 @@ class StorageService {
 
     await _prefs.clear();
 
+    if (!_prefs._useTestPrefs) {
+      try {
+        final SharedPreferences legacyPrefs =
+            await SharedPreferences.getInstance();
+        await legacyPrefs.clear();
+      } catch (_) {}
+      await _prefs.setBool(legacyMigrationDoneKey, true);
+    }
+
     if (remember && savedEmail != null && savedEmail.isNotEmpty) {
       await _prefs.setBool(_rememberEmailKey, true);
       await _prefs.setString(_savedEmailKey, savedEmail);
@@ -1316,6 +1427,60 @@ class StorageService {
     await _prefs.setString('favorite_colleagues', jsonStr);
   }
 
+  static bool _isTemporaryColleagueId(String id) {
+    return id.startsWith('ext_') || id.startsWith('harv_');
+  }
+
+  static bool _colleaguesMatch(Colleague a, Colleague b) {
+    final aId = a.id.trim();
+    final bId = b.id.trim();
+    if (aId.isNotEmpty &&
+        bId.isNotEmpty &&
+        aId.toLowerCase() == bId.toLowerCase()) {
+      return true;
+    }
+
+    final aFavId = a.favoriteId?.trim() ?? '';
+    final bFavId = b.favoriteId?.trim() ?? '';
+    if (aFavId.isNotEmpty && bFavId.isNotEmpty && aFavId == bFavId) {
+      return true;
+    }
+
+    final aEmail = a.email.trim().toLowerCase();
+    final bEmail = b.email.trim().toLowerCase();
+    if (aEmail.isNotEmpty && bEmail.isNotEmpty && aEmail == bEmail) {
+      return true;
+    }
+
+    final aName = a.name.trim().toLowerCase();
+    final bName = b.name.trim().toLowerCase();
+    if (aName.isNotEmpty && bName.isNotEmpty && aName == bName) {
+      final compatibleEmails =
+          aEmail.isEmpty || bEmail.isEmpty || aEmail == bEmail;
+      final compatibleIds = aId.isEmpty ||
+          bId.isEmpty ||
+          _isTemporaryColleagueId(aId) ||
+          _isTemporaryColleagueId(bId) ||
+          aId.toLowerCase() == bId.toLowerCase();
+      return compatibleEmails && compatibleIds;
+    }
+
+    return false;
+  }
+
+  static String? _resolveFavoriteId(Colleague api, [Colleague? local]) {
+    if (api.favoriteId != null && api.favoriteId!.isNotEmpty) {
+      return api.favoriteId;
+    }
+    if (local?.favoriteId != null && local!.favoriteId!.isNotEmpty) {
+      return local.favoriteId;
+    }
+    if (api.id.isNotEmpty && !_isTemporaryColleagueId(api.id)) {
+      return api.id;
+    }
+    return null;
+  }
+
   Future<void> mergeFavoriteColleagues(List<Colleague> apiFavorites) async {
     final current = await getFavoriteColleagues();
     final merged = <Colleague>[];
@@ -1323,44 +1488,52 @@ class StorageService {
 
     for (final local in current) {
       final apiIndex = apiFavorites.indexWhere(
-        (api) =>
-            (local.id.isNotEmpty && api.id.isNotEmpty && local.id == api.id) ||
-            (local.favoriteId != null &&
-                api.favoriteId != null &&
-                local.favoriteId == api.favoriteId) ||
-            (local.email.isNotEmpty &&
-                api.email.isNotEmpty &&
-                local.email.toLowerCase() == api.email.toLowerCase()),
+        (api) => _colleaguesMatch(local, api),
       );
 
+      final Colleague candidate;
       if (apiIndex >= 0) {
         matchedApiIndices.add(apiIndex);
         final apiColleague = apiFavorites[apiIndex];
-        merged.add(
-          apiColleague.copyWith(
-            isFavorite: true,
-            favoriteId: apiColleague.favoriteId ?? local.favoriteId,
-          ),
+        candidate = Colleague(
+          id: apiColleague.id.isNotEmpty ? apiColleague.id : local.id,
+          name: apiColleague.name.isNotEmpty ? apiColleague.name : local.name,
+          email:
+              apiColleague.email.isNotEmpty ? apiColleague.email : local.email,
+          isFavorite: true,
+          deskName: (apiColleague.deskName != null &&
+                  apiColleague.deskName!.isNotEmpty)
+              ? apiColleague.deskName
+              : local.deskName,
+          roomName: (apiColleague.roomName != null &&
+                  apiColleague.roomName!.isNotEmpty)
+              ? apiColleague.roomName
+              : local.roomName,
+          avatarUrl: (apiColleague.avatarUrl != null &&
+                  apiColleague.avatarUrl!.isNotEmpty)
+              ? apiColleague.avatarUrl
+              : local.avatarUrl,
+          favoriteId: _resolveFavoriteId(apiColleague, local),
         );
       } else {
-        merged.add(local.copyWith(isFavorite: true));
+        candidate = local.copyWith(isFavorite: true);
+      }
+
+      if (!merged.any((c) => _colleaguesMatch(c, candidate))) {
+        merged.add(candidate);
       }
     }
 
     for (int i = 0; i < apiFavorites.length; i++) {
       if (!matchedApiIndices.contains(i)) {
         final apiColleague = apiFavorites[i];
-        final exists = merged.any(
-          (c) =>
-              (c.id.isNotEmpty &&
-                  apiColleague.id.isNotEmpty &&
-                  c.id == apiColleague.id) ||
-              (c.email.isNotEmpty &&
-                  apiColleague.email.isNotEmpty &&
-                  c.email.toLowerCase() == apiColleague.email.toLowerCase()),
-        );
-        if (!exists) {
-          merged.add(apiColleague.copyWith(isFavorite: true));
+        if (!merged.any((c) => _colleaguesMatch(c, apiColleague))) {
+          merged.add(
+            apiColleague.copyWith(
+              isFavorite: true,
+              favoriteId: _resolveFavoriteId(apiColleague),
+            ),
+          );
         }
       }
     }

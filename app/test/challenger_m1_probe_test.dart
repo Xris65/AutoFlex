@@ -56,7 +56,7 @@ void main() {
       // We assert that the exact check from spike_api_history_test.dart would fail:
       expect(pastBookings, isNotEmpty);
       expect(
-        () => expect(pastBookings, isEmpty, reason: 'AutoFlex standard response must contain zero past bookings'),
+        () => expect(pastBookings, isEmpty, reason: 'Upstream API standard response must contain zero past bookings'),
         throwsA(isA<TestFailure>()),
         reason: 'Spike test must fail if past records are returned by API',
       );

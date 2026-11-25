@@ -180,7 +180,7 @@ void main() {
               "status": "Reserved",
               "bookedTimeSlot": {
                 "eventId": "evt-local",
-                "creator": {"name": "espace de travail"},
+                "creator": {"name": "Service"},
                 "bookedFor": {"name": "Bob Dylan"},
               }
             }

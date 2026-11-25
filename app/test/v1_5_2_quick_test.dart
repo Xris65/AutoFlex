@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,18 @@ import 'package:auto_flex/api_service.dart';
 import 'package:auto_flex/storage_service.dart';
 import 'package:auto_flex/models/colleague.dart';
 import 'package:auto_flex/screens/login_screen.dart';
+import 'package:auto_flex/utils/windows_webview_helper.dart';
 import 'package:auto_flex/widgets/colleague_selection_dialog.dart';
+
+class _FailingWindowsWebViewHelper extends WindowsWebViewHelper {
+  int initCalls = 0;
+
+  @override
+  Future<void> initialize() async {
+    initCalls++;
+    throw Exception('WebView2 Runtime missing');
+  }
+}
 
 class FakeSecureStorage extends FlutterSecureStorage {
   final Map<String, String> map;
@@ -92,75 +104,39 @@ void main() {
 
   group('v1.6.0 Quick Tests Suite (< 5s, 100% Anonymized)', () {
     // -------------------------------------------------------------------------
-    // 1. Validation form web (email valide vs invalide)
+    // 1. WebView error fallback (native login only, no third-party password form)
     // -------------------------------------------------------------------------
-    testWidgets('1. Web login form: validates email format and blocks invalid submissions', (tester) async {
-      tester.view.physicalSize = const Size(1024, 1024);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+    testWidgets('1. LoginScreen: displays retry error screen when native WebView fails without third-party form', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final fakeStorage = FakeSecureStorage();
+        final storage = StorageService(secureStorage: fakeStorage);
+        final failingHelper = _FailingWindowsWebViewHelper();
 
-      final fakeStorage = FakeSecureStorage();
-      final storage = StorageService(secureStorage: fakeStorage);
-      bool apiLoginCalled = false;
-
-      final mockApi = FlexApiService(
-        client: MockClient((req) async {
-          if (req.url.path.contains('/login') || req.url.path.contains('/token')) {
-            apiLoginCalled = true;
-          }
-          return http.Response('{"access_token": "token-123"}', 200);
-        }),
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: LoginScreen(
-            forceWebLayout: true,
-            ignoreUrlToken: true,
-            storageService: storage,
-            apiService: mockApi,
+        await tester.pumpWidget(
+          MaterialApp(
+            home: LoginScreen(
+              storageService: storage,
+              windowsWebViewFactory: () => failingHelper,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      final emailField = find.widgetWithText(TextFormField, 'Email professionnel');
-      final passwordField = find.widgetWithText(TextFormField, 'Mot de passe espace de travail');
-      final submitButton = find.widgetWithText(ElevatedButton, 'Se connecter');
+        expect(failingHelper.initCalls, equals(1));
+        expect(find.text('Connexion impossible'), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('login_retry_button')), findsOneWidget);
+        expect(find.text('Réessayer'), findsOneWidget);
+        expect(find.byType(TextFormField), findsNothing);
 
-      expect(emailField, findsOneWidget);
-      expect(passwordField, findsOneWidget);
-      expect(submitButton, findsOneWidget);
-
-      await tester.ensureVisible(submitButton);
-
-      // A. Invalide: email malformé sans domaine
-      await tester.enterText(emailField, 'invalid-email-format');
-      await tester.enterText(passwordField, 'validPassword123');
-      await tester.tap(submitButton, warnIfMissed: false);
-      await tester.pump();
-
-      expect(find.text('Veuillez saisir une adresse email valide.'), findsOneWidget);
-      expect(apiLoginCalled, isFalse);
-
-      // B. Invalide: email vide
-      await tester.enterText(emailField, '');
-      await tester.tap(submitButton, warnIfMissed: false);
-      await tester.pump();
-
-      expect(find.text('Veuillez saisir une adresse email valide.'), findsOneWidget);
-      expect(apiLoginCalled, isFalse);
-
-      // C. Valide: adresse email conforme
-      await tester.enterText(emailField, 'alex.martin@example.com');
-      await tester.tap(submitButton, warnIfMissed: false);
-      await tester.pump();
-
-      // Erreur de validation d'email n'apparaît plus
-      expect(find.text('Veuillez saisir une adresse email valide.'), findsNothing);
+        // Tapping Réessayer retries WebView initialization without showing any password form
+        await tester.tap(find.byKey(const ValueKey<String>('login_retry_button')));
+        await tester.pumpAndSettle();
+        expect(failingHelper.initCalls, equals(2));
+        expect(find.text('Connexion impossible'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     // -------------------------------------------------------------------------

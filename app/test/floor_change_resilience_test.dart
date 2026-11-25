@@ -25,7 +25,7 @@ void main() {
     });
   });
 
-  group('Web Floor Change Resilience & Non-Destructive Error Handling', () {
+  group('Floor Change Resilience & Non-Destructive Error Handling', () {
     testWidgets('Changing floor with empty GeoJSON but valid workspaces generates synthetic desks and avoids error screen', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1.0;

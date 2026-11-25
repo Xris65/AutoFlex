@@ -37,7 +37,7 @@ class ProfileSyncService {
   ///
   /// When [includeAuthToken] is `false` (default, `.autoflex` text export),
   /// the auth token is omitted and the result is prefixed with `'AUTOFLEX2:'`.
-  /// When [includeAuthToken] is `true` (Web pairing `#bundle=...`), the
+  /// When [includeAuthToken] is `true`, the
   /// refresh token is included and the raw `'v2_...'` payload is returned.
   static Future<String> exportProfileCode(
     StorageService storage, {
@@ -136,7 +136,7 @@ class ProfileSyncService {
   }
 
   /// Extracts the encrypted `v2_...` payload from a URL (`#bundle=...` or
-  /// `?bundle=...`), a `AUTOFLEX2:...` code, or a raw `v2_...` token.
+  /// `?bundle=...`), an `AUTOFLEX2:...` code, or a raw `v2_...` token.
   static String? _extractEncryptedPayload(String rawInput) {
     final String trimmed = rawInput.trim();
     if (trimmed.isEmpty) return null;

@@ -39,6 +39,8 @@ class SettingsTab extends StatelessWidget {
   final ValueChanged<int> onSaveThemeColorIndex;
   final ValueChanged<int> onSaveFontFamilyIndex;
   final ValueChanged<double> onSaveUiScale;
+  final VoidCallback? onExportProfile;
+  final VoidCallback? onImportProfile;
 
   const SettingsTab({
     super.key,
@@ -72,6 +74,8 @@ class SettingsTab extends StatelessWidget {
     required this.onSaveThemeColorIndex,
     required this.onSaveFontFamilyIndex,
     required this.onSaveUiScale,
+    this.onExportProfile,
+    this.onImportProfile,
   });
 
   Widget _buildStyledDropdown<T>(
@@ -103,9 +107,8 @@ class SettingsTab extends StatelessWidget {
 
   Future<void> _handleTestNotification(BuildContext context) async {
     final NotificationService notifService = NotificationService();
-    final bool isMobile = !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
+    final bool isMobile = defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     if (isMobile) {
       final bool granted = await notifService.requestPermissionIfNeeded();
       if (!granted) {
@@ -125,7 +128,7 @@ class SettingsTab extends StatelessWidget {
     await notifService.showNotification(
       title: 'AutoFlex - Test',
       body:
-          'Ceci est une notification de test ! Si tu vois ça, tout fonctionne. 🎉',
+          'Ceci est une notification de test ! Si tu vois ça, tout fonctionne.',
     );
   }
 
@@ -137,8 +140,9 @@ class SettingsTab extends StatelessWidget {
         value: 0,
         child: Text('Accueil (par défaut)'),
       ),
+      const DropdownMenuItem<int>(value: 5, child: Text('Plan')),
       const DropdownMenuItem<int>(value: 1, child: Text('Calendrier')),
-      if (!kIsWeb && showAutomation)
+      if (showAutomation)
         const DropdownMenuItem<int>(value: 2, child: Text('Automate')),
     ];
     final int safeInitialTab = initialTabItems.any(
@@ -229,12 +233,14 @@ class SettingsTab extends StatelessWidget {
               ValueListenableBuilder<int>(
                 valueListenable: fontNotifier,
                 builder: (BuildContext ctx, int currentFont, Widget? _) {
+                  final int safeFont =
+                      (currentFont >= 0 && currentFont <= 2) ? currentFont : 0;
                   return ListTile(
                     title: const Text("Police d'écriture"),
                     leading: const Icon(Icons.font_download_rounded),
                     trailing: _buildStyledDropdown<int>(
                       ctx,
-                      value: currentFont,
+                      value: safeFont,
                       onChanged: (int? val) {
                         if (val != null) {
                           fontNotifier.value = val;
@@ -338,15 +344,13 @@ class SettingsTab extends StatelessWidget {
                   items: initialTabItems,
                 ),
               ),
-              if (!kIsWeb) ...<Widget>[
-                const Divider(height: 1),
-                SwitchListTile(
-                  title: const Text("Afficher l'onglet Automatisation"),
-                  secondary: const Icon(Icons.auto_awesome),
-                  value: showAutomation,
-                  onChanged: onShowAutomationChanged,
-                ),
-              ],
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text("Afficher l'onglet Automatisation"),
+                secondary: const Icon(Icons.auto_awesome),
+                value: showAutomation,
+                onChanged: onShowAutomationChanged,
+              ),
               const Divider(height: 1),
               SwitchListTile(
                 title: const Text("Afficher l'onglet Statistiques"),
@@ -369,9 +373,22 @@ class SettingsTab extends StatelessWidget {
               SwitchListTile(
                 key: const ValueKey<String>('toggle_favorite_week_indicators'),
                 title: const Text('Présence des favoris sur la semaine'),
-                subtitle: const Text(
-                  'Afficher les compteurs ⭐ par jour sur la barre de la semaine',
-                  style: TextStyle(fontSize: 12),
+                subtitle: const Text.rich(
+                  TextSpan(
+                    style: TextStyle(fontSize: 12),
+                    children: <InlineSpan>[
+                      TextSpan(text: 'Afficher les compteurs '),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Icon(
+                          Icons.star_rounded,
+                          size: 14,
+                          color: Colors.amber,
+                        ),
+                      ),
+                      TextSpan(text: ' par jour sur la barre de la semaine'),
+                    ],
+                  ),
                 ),
                 secondary: const Icon(Icons.star_outline_rounded),
                 value: showFavoriteWeekIndicators,
@@ -527,68 +544,116 @@ class SettingsTab extends StatelessWidget {
             ],
           ),
         ),
-        if (!kIsWeb) ...<Widget>[
-          const SizedBox(height: 24),
-          const Text(
-            'Notifications',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.lightBlue,
+        const SizedBox(height: 24),
+        const Text(
+          'Notifications',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            color: Colors.lightBlue,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: Theme.of(context).colorScheme.outlineVariant,
             ),
           ),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
+          child: Column(
+            children: <Widget>[
+              SwitchListTile(
+                title: const Text('Réservations réussies'),
+                subtitle: const Text(
+                  "Être notifié quand l'automatisation réserve",
+                  style: TextStyle(fontSize: 12),
+                ),
+                secondary: const Icon(
+                  Icons.notifications_active,
+                  color: Colors.green,
+                ),
+                value: notifySuccess,
+                onChanged: onNotifySuccessChanged,
               ),
-            ),
-            child: Column(
-              children: <Widget>[
-                SwitchListTile(
-                  title: const Text('Réservations réussies'),
-                  subtitle: const Text(
-                    "Être notifié quand l'automatisation réserve",
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  secondary: const Icon(
-                    Icons.notifications_active,
-                    color: Colors.green,
-                  ),
-                  value: notifySuccess,
-                  onChanged: onNotifySuccessChanged,
+              const Divider(height: 1),
+              SwitchListTile(
+                title: const Text('Échecs de réservation'),
+                subtitle: const Text(
+                  "Être notifié en cas d'erreur (ex: plus de place)",
+                  style: TextStyle(fontSize: 12),
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  title: const Text('Échecs de réservation'),
-                  subtitle: const Text(
-                    "Être notifié en cas d'erreur (ex: plus de place)",
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  secondary: const Icon(Icons.error_outline, color: Colors.red),
-                  value: notifyFailure,
-                  onChanged: onNotifyFailureChanged,
+                secondary: const Icon(Icons.error_outline, color: Colors.red),
+                value: notifyFailure,
+                onChanged: onNotifyFailureChanged,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                title: const Text(
+                  'Tester les notifications',
+                  style: TextStyle(color: Colors.blue),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  title: const Text(
-                    'Tester les notifications',
-                    style: TextStyle(color: Colors.blue),
-                  ),
-                  subtitle: const Text(
-                    'Envoyer une notification de test',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  leading: const Icon(Icons.send_rounded, color: Colors.blue),
-                  onTap: () => _handleTestNotification(context),
+                subtitle: const Text(
+                  'Envoyer une notification de test',
+                  style: TextStyle(fontSize: 12),
                 ),
-              ],
-            ),
+                leading: const Icon(Icons.send_rounded, color: Colors.blue),
+                onTap: () => _handleTestNotification(context),
+              ),
+            ],
           ),
-        ],
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          'Sauvegarde & Synchronisation (.autoflex)',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+            color: Colors.lightBlue,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+          ),
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                key: const ValueKey<String>('export_autoflex_tile'),
+                leading: const Icon(
+                  Icons.upload_file_rounded,
+                  color: Colors.lightBlue,
+                ),
+                title: const Text('Exporter ma configuration (.autoflex)'),
+                subtitle: const Text(
+                  'Générer un code chiffré sans déconnecter vos autres appareils',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: onExportProfile,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                key: const ValueKey<String>('import_autoflex_tile'),
+                leading: const Icon(
+                  Icons.download_for_offline_rounded,
+                  color: Colors.green,
+                ),
+                title: const Text('Importer une configuration (.autoflex)'),
+                subtitle: const Text(
+                  'Restaurer règles, favoris, congés et réglages depuis un code',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: onImportProfile,
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 24),
         const Text(
           'À propos',
@@ -629,32 +694,30 @@ class SettingsTab extends StatelessWidget {
                   );
                 },
               ),
-              if (!kIsWeb) ...<Widget>[
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(
-                    Icons.system_update_rounded,
-                    color: Colors.green,
-                  ),
-                  title: const Text(
-                    'Rechercher des mises à jour',
-                    style: TextStyle(
-                      color: Colors.green,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  subtitle: const Text(
-                    'Vérifier si une nouvelle version est disponible',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(
-                    Icons.download_rounded,
-                    size: 16,
-                    color: Colors.green,
-                  ),
-                  onTap: onCheckForUpdates,
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(
+                  Icons.system_update_rounded,
+                  color: Colors.green,
                 ),
-              ],
+                title: const Text(
+                  'Rechercher des mises à jour',
+                  style: TextStyle(
+                    color: Colors.green,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Vérifier si une nouvelle version est disponible',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(
+                  Icons.download_rounded,
+                  size: 16,
+                  color: Colors.green,
+                ),
+                onTap: onCheckForUpdates,
+              ),
             ],
           ),
         ),

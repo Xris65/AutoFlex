@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:auto_flex/main.dart';
+import 'package:auto_flex/screens/home_screen.dart';
 import 'package:auto_flex/services/app_update_service.dart';
 import 'package:auto_flex/services/profile_sync_service.dart';
 import 'package:auto_flex/services/reservation_store.dart';
@@ -267,6 +268,97 @@ void main() {
         equals('https://example.com/AutoFlex-v2.1.0-universal.apk'),
       );
     });
+
+    test(
+        'orders -all-universal.apk first alphabetically for v1.7.0 OTA while preserving v2.0.0+ ABI selection',
+        () async {
+      final List<String> assetNames = <String>[
+        'AutoFlex-v2.0.0-x86_64.apk',
+        'AutoFlex-v2.0.0-arm64-v8a.apk',
+        'AutoFlex-v2.0.0-armeabi-v7a.apk',
+        'AutoFlex-v2.0.0-all-universal.apk',
+      ]..sort();
+
+      expect(
+        assetNames,
+        equals(<String>[
+          'AutoFlex-v2.0.0-all-universal.apk',
+          'AutoFlex-v2.0.0-arm64-v8a.apk',
+          'AutoFlex-v2.0.0-armeabi-v7a.apk',
+          'AutoFlex-v2.0.0-x86_64.apk',
+        ]),
+      );
+      expect(
+        assetNames.firstWhere((String name) => name.endsWith('.apk')),
+        equals('AutoFlex-v2.0.0-all-universal.apk'),
+      );
+
+      final MockClient githubSortedClient =
+          MockClient((http.Request request) async {
+        expect(request.url, equals(AppUpdateService.latestReleaseUri));
+        final String body = jsonEncode(<String, Object?>{
+          'tag_name': 'v2.0.0',
+          'body': 'v2.0.0 multi-ABI release',
+          'html_url':
+              'https://github.com/Xris65/AutoFlex/releases/tag/v2.0.0',
+          'assets': assetNames
+              .map(
+                (String name) => <String, String>{
+                  'name': name,
+                  'browser_download_url': 'https://example.com/$name',
+                },
+              )
+              .toList(),
+        });
+        return http.Response(body, 200);
+      });
+
+      final AppUpdateService arm64Service = AppUpdateService(
+        client: githubSortedClient,
+        currentVersionProvider: () async => '1.9.0',
+        abiProvider: () async => 'arm64-v8a',
+      );
+      final AppUpdateCheckResult arm64Result =
+          await arm64Service.checkForUpdates();
+      expect(arm64Result.status, equals(AppUpdateStatus.updateAvailable));
+      expect(arm64Result.updateInfo?.matchedAbi, equals('arm64-v8a'));
+      expect(
+        arm64Result.updateInfo?.apkUrl,
+        equals('https://example.com/AutoFlex-v2.0.0-arm64-v8a.apk'),
+      );
+      expect(
+        arm64Result.updateInfo?.universalApkUrl,
+        equals('https://example.com/AutoFlex-v2.0.0-all-universal.apk'),
+      );
+
+      final AppUpdateService nullAbiService = AppUpdateService(
+        client: githubSortedClient,
+        currentVersionProvider: () async => '1.9.0',
+        abiProvider: () async => null,
+      );
+      final AppUpdateCheckResult nullAbiResult =
+          await nullAbiService.checkForUpdates();
+      expect(nullAbiResult.status, equals(AppUpdateStatus.updateAvailable));
+      expect(nullAbiResult.updateInfo?.matchedAbi, isNull);
+      expect(
+        nullAbiResult.updateInfo?.apkUrl,
+        equals('https://example.com/AutoFlex-v2.0.0-all-universal.apk'),
+      );
+
+      final AppUpdateService unknownAbiService = AppUpdateService(
+        client: githubSortedClient,
+        currentVersionProvider: () async => '1.9.0',
+        abiProvider: () async => 'mips64',
+      );
+      final AppUpdateCheckResult unknownAbiResult =
+          await unknownAbiService.checkForUpdates();
+      expect(unknownAbiResult.status, equals(AppUpdateStatus.updateAvailable));
+      expect(unknownAbiResult.updateInfo?.matchedAbi, isNull);
+      expect(
+        unknownAbiResult.updateInfo?.apkUrl,
+        equals('https://example.com/AutoFlex-v2.0.0-all-universal.apk'),
+      );
+    });
   });
 
   group('3. TokenCryptoService, ProfileSyncService & Offline Fonts Theme', () {
@@ -315,22 +407,43 @@ void main() {
         'refresh_token': 'mock_refresh_token',
         'workspace_name': 'Desk A-01',
         'automation_enabled': false,
-        'font_family': 0,
+        'font_family_index': 0,
       });
 
       await tester.pumpWidget(const MyApp());
       await tester.pump();
 
       MaterialApp app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.themeAnimationDuration, equals(Duration.zero));
       expect(app.theme?.textTheme.bodyMedium?.fontFamily, equals('Roboto'));
+      expect(
+        app.theme?.primaryTextTheme.bodyMedium?.fontFamily,
+        equals('Roboto'),
+      );
       expect(app.darkTheme?.textTheme.bodyMedium?.fontFamily, equals('Roboto'));
+      expect(
+        DefaultTextStyle.of(tester.element(find.byType(HomeScreen)))
+            .style
+            .fontFamily,
+        equals('Roboto'),
+      );
 
       fontNotifier.value = 1;
       await tester.pump();
       app = tester.widget<MaterialApp>(find.byType(MaterialApp));
       expect(app.theme?.textTheme.bodyMedium?.fontFamily, equals('Poppins'));
       expect(
+        app.theme?.primaryTextTheme.bodyMedium?.fontFamily,
+        equals('Poppins'),
+      );
+      expect(
         app.darkTheme?.textTheme.bodyMedium?.fontFamily,
+        equals('Poppins'),
+      );
+      expect(
+        DefaultTextStyle.of(tester.element(find.byType(HomeScreen)))
+            .style
+            .fontFamily,
         equals('Poppins'),
       );
 
@@ -339,12 +452,28 @@ void main() {
       app = tester.widget<MaterialApp>(find.byType(MaterialApp));
       expect(app.theme?.textTheme.bodyMedium?.fontFamily, equals('FiraCode'));
       expect(
+        app.theme?.primaryTextTheme.bodyMedium?.fontFamily,
+        equals('FiraCode'),
+      );
+      expect(
         app.darkTheme?.textTheme.bodyMedium?.fontFamily,
+        equals('FiraCode'),
+      );
+      expect(
+        DefaultTextStyle.of(tester.element(find.byType(HomeScreen)))
+            .style
+            .fontFamily,
         equals('FiraCode'),
       );
 
       fontNotifier.value = 0;
       await tester.pump();
+      expect(
+        DefaultTextStyle.of(tester.element(find.byType(HomeScreen)))
+            .style
+            .fontFamily,
+        equals('Roboto'),
+      );
     });
   });
 }

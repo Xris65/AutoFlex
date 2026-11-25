@@ -184,7 +184,7 @@ class ApkInstaller {
   }
 
   Future<ApkInstallResult> _verifyPermissionAndOpenApk(String filePath) async {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       try {
         PermissionStatus status =
             await Permission.requestInstallPackages.status;

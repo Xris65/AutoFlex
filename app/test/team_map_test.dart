@@ -24,7 +24,9 @@ class _OccupiedMockApiService extends FlexApiService {
 
   @override
   Future<({Map<String, String> occupiedByOthers, Map<String, String> delegatedBookings, Set<String> delegatedHere, Set<String> delegatedElsewhere})> getWorkspaceOccupancy(
-      String token, String workspaceId, String floorId, List<String> dates, String? myUserId, Map<String, String> elsewhereMap) async {
+      String token, String workspaceId, String floorId, List<String> dates, String? myUserId, Map<String, String> elsewhereMap,
+      {List<Map<String, dynamic>>? allWorkspaces,
+      void Function(String, Map<String, DeskOccupant>)? onFloorOccupantsParsed}) async {
     return (
       occupiedByOthers: {for (final d in dates) d: 'Alex Martin'},
       delegatedBookings: <String, String>{},
@@ -352,7 +354,14 @@ void main() {
 
       expect(find.text('Ada Lovelace'), findsOneWidget);
       expect(find.text('AL'), findsOneWidget); // Initials
-      expect(find.text('⭐ Favori'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OccupantDetailsSheet),
+          matching: find.byIcon(Icons.star_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Favori'), findsOneWidget);
       expect(find.text('ada@computing.org'), findsOneWidget);
       expect(find.text('B01-08'), findsOneWidget);
       expect(find.text('Salle B01'), findsOneWidget);

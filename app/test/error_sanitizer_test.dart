@@ -65,7 +65,7 @@ void main() {
     });
 
     test('Raw stacktrace is NEVER exposed', () {
-      const rawError = '#0 ApiService.reserve (package:autoflex/api_service.dart:273)\n#1 TeamMapScreen._bookDesk';
+      const rawError = '#0 ApiService.reserve (package:auto_flex/api_service.dart:273)\n#1 TeamMapScreen._bookDesk';
       final result = sanitizeErrorMessage(rawError);
       expect(result.contains('#0'), isFalse);
       expect(result.contains('package:'), isFalse);

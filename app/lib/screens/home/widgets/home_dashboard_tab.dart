@@ -1,12 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 import '../../../holiday_service.dart';
-import '../../../models/automation_rule.dart';
+import '../../../storage_service.dart';
 import '../../../utils/date_helpers.dart';
 import '../../../utils/delegation_display_helper.dart';
+import 'weekly_cockpit_card.dart';
 
-/// Dashboard (Home) tab displaying the selected workspace, quick actions,
-/// team map / favorites shortcuts, and upcoming reservations.
+/// Dashboard (Home) tab displaying the weekly cockpit, selected workspace,
+/// quick actions, and upcoming reservations.
 class HomeDashboardTab extends StatelessWidget {
   final bool isCalendarBusy;
   final bool pullToRefreshEnabled;
@@ -20,8 +22,6 @@ class HomeDashboardTab extends StatelessWidget {
   final VoidCallback onResetWorkspace;
   final bool hideWeekends;
   final Future<void> Function(int daysOffset) onQuickBook;
-  final VoidCallback onOpenTeamMapToday;
-  final VoidCallback onOpenFavoritesManager;
   final bool showAllReservations;
   final ValueChanged<bool> onToggleShowAllReservations;
   final bool showDelegatedReservations;
@@ -48,6 +48,13 @@ class HomeDashboardTab extends StatelessWidget {
     String source, {
     bool isRequested,
   }) onQuickAction;
+  final DateTime? focusedDate;
+  final ValueChanged<DateTime>? onCockpitDaySelected;
+  final StorageService? storageService;
+  final String? floorId;
+  final bool showFavoriteWeekIndicators;
+  final int cockpitRefreshToken;
+  final Future<void> Function(List<DateTime> weekDays)? onRequestWeekOccupants;
 
   const HomeDashboardTab({
     super.key,
@@ -63,8 +70,6 @@ class HomeDashboardTab extends StatelessWidget {
     required this.onResetWorkspace,
     required this.hideWeekends,
     required this.onQuickBook,
-    required this.onOpenTeamMapToday,
-    required this.onOpenFavoritesManager,
     required this.showAllReservations,
     required this.onToggleShowAllReservations,
     required this.showDelegatedReservations,
@@ -86,6 +91,13 @@ class HomeDashboardTab extends StatelessWidget {
     required this.occupiedByOthers,
     required this.onDateTap,
     required this.onQuickAction,
+    this.focusedDate,
+    this.onCockpitDaySelected,
+    this.storageService,
+    this.floorId,
+    this.showFavoriteWeekIndicators = true,
+    this.cockpitRefreshToken = 0,
+    this.onRequestWeekOccupants,
   });
 
   Widget _wrapWithPtr(Widget child) {
@@ -437,6 +449,34 @@ class HomeDashboardTab extends StatelessWidget {
                                 ],
                               ),
                             ),
+                          WeeklyCockpitCard(
+                            selectedDate: focusedDate,
+                            onDaySelected: (DateTime day) {
+                              if (onCockpitDaySelected != null) {
+                                onCockpitDaySelected!(day);
+                              } else {
+                                unawaited(onDateTap(day));
+                              }
+                            },
+                            hideWeekends: hideWeekends,
+                            showAutomation: showAutomation,
+                            automationEnabled: automationEnabled,
+                            automationRules: automationRules,
+                            selectedDays: selectedDays,
+                            isVacation: isVacation,
+                            skipPublicHolidays: skipPublicHolidays,
+                            holidayCountryCode: holidayCountryCode,
+                            bookedDates: bookedDates,
+                            requestedDates: requestedDates,
+                            ignoredDates: ignoredDates,
+                            bookedElsewhereMap: bookedElsewhereMap,
+                            storageService: storageService,
+                            floorId: floorId,
+                            showFavoriteWeekIndicators:
+                                showFavoriteWeekIndicators,
+                            refreshToken: cockpitRefreshToken,
+                            onRequestWeekOccupants: onRequestWeekOccupants,
+                          ),
                           Card(
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
@@ -562,134 +602,30 @@ class HomeDashboardTab extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 12),
-                            Card(
-                              elevation: 0,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest
-                                  .withValues(alpha: 0.4),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                side: BorderSide(
-                                  color: Theme.of(context)
-                                      .dividerColor
-                                      .withValues(alpha: 0.2),
-                                ),
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: onOpenTeamMapToday,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        Icons.people_outline,
-                                        color: Colors.amber,
-                                        size: 24,
-                                      ),
-                                      SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: <Widget>[
-                                            Text(
-                                              "Plan d'équipe",
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                            Text(
-                                              "Voir où sont assis vos collègues aujourd'hui",
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Icon(
-                                        Icons.chevron_right,
-                                        color: Colors.grey,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Card(
-                              elevation: 0,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest
-                                  .withValues(alpha: 0.4),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                side: BorderSide(
-                                  color: Theme.of(context)
-                                      .dividerColor
-                                      .withValues(alpha: 0.2),
-                                ),
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: onOpenFavoritesManager,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        Icons.star_rounded,
-                                        color: Colors.amber,
-                                        size: 24,
-                                      ),
-                                      SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: <Widget>[
-                                            Text(
-                                              'Mes collègues favoris',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                            Text(
-                                              'Rechercher et gérer vos collègues favoris',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Icon(
-                                        Icons.chevron_right,
-                                        color: Colors.grey,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
                             const SizedBox(height: 24),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                const Text(
-                                  '📅 Prochaines réservations',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                                Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.calendar_today_rounded,
+                                      size: 18,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Expanded(
+                                      child: Text(
+                                        'Prochaines réservations',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 8),
                                 Wrap(
@@ -737,12 +673,25 @@ class HomeDashboardTab extends StatelessWidget {
                                 ) &&
                                 automationEnabled) ...<Widget>[
                               const SizedBox(height: 20),
-                              const Text(
-                                '📅 Prochaines réservations',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                              Row(
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.calendar_today_rounded,
+                                    size: 18,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Prochaines réservations',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 8),
                               isCalendarBusy

@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
 
-/// Web/Wasm-safe stub for Windows WebView2 so `package:webview_windows`
-/// (pre-Dart 3) is never transitively imported by `dart2js` or `dart2wasm`.
+/// Non-IO stub for Windows WebView2 when `package:webview_windows` is unavailable.
 class WindowsWebViewHelper {
   bool get isInitialized => false;
 
@@ -11,7 +10,7 @@ class WindowsWebViewHelper {
   Stream<void> get onNavigationCompleted => const Stream<void>.empty();
 
   Future<void> initialize() async {
-    throw UnsupportedError('Windows WebView is not supported on Web.');
+    throw UnsupportedError('Windows WebView is not supported on this platform.');
   }
 
   Future<void> clearCookiesAndCache() async {}

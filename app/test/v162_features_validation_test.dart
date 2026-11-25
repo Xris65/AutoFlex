@@ -178,7 +178,7 @@ void main() {
       }
 
       // Tap manual sync button in AppBar / Calendar header
-      final syncBtn = find.byTooltip('Synchroniser avec AutoFlex');
+      final syncBtn = find.byTooltip('Synchroniser les réservations');
       expect(syncBtn, findsOneWidget);
       await tester.tap(syncBtn);
       await tester.pump();
@@ -347,7 +347,7 @@ void main() {
 
       SharedPreferences.setMockInitialValues({
         'workspace_id': 'ws-123',
-        'workspace_name': 'My espace de travail Desk',
+        'workspace_name': 'Main Flex Desk',
         'refresh_token': 'mock-refresh',
         'initial_tab': 0, // Home / Quick action tab
         'booked_dates': <String>[],

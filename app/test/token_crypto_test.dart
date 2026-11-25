@@ -130,7 +130,7 @@ void main() {
         final String cipher =
             await TokenCryptoService.encryptToken(sampleToken);
         final Uri uri = Uri.parse(
-          'https://github.com/Xris65/AutoFlex/#token=$cipher&buildingId=12',
+          'https://example.invalid/app/#token=$cipher&buildingId=12',
         );
 
         final Map<String, String> params = Uri.splitQueryString(uri.fragment);
@@ -321,48 +321,27 @@ void main() {
       });
     });
 
-    group('7. Legacy v1 AES-256-CBC Compatibility (Cloudflare Worker & Old QR)',
-        () {
-      test('encryptLegacyCbc produces v1 CBC format decrypted by decryptToken',
-          () async {
-        final String legacyCipher =
-            await TokenCryptoService.encryptLegacyCbc(sampleToken);
-        expect(legacyCipher.startsWith('v2_'), isFalse);
+    group('7. Legacy v1 AES-256-CBC Compatibility', () {
+      const String staticLegacyVector =
+          'AQIDBAUGBwgJCgsMDQ4PEPV4ix8bsSlbTJ2IKinx4wBuMi3lzhx-xOfmkh3ryCmq';
+      const String expectedPlaintext = 'legacy-v1-test-token';
 
-        final Uint8List bytes =
-            base64Url.decode(base64Url.normalize(legacyCipher));
-        expect(bytes.length, greaterThanOrEqualTo(32));
-        expect((bytes.length - 16) % 16, equals(0));
-
+      test('decryptToken decodes static v1 CBC vector', () async {
         final String? decrypted =
-            await TokenCryptoService.decryptToken(legacyCipher);
-        expect(decrypted, equals(sampleToken));
-      });
-
-      test('encryptLegacyCbc supports empty string and UTF-8', () async {
-        final String emptyLegacy = await TokenCryptoService.encryptLegacyCbc('');
-        expect(await TokenCryptoService.decryptToken(emptyLegacy), equals(''));
-
-        const String utf8Text = 'Étage 2 • café 🔐';
-        final String utf8Legacy =
-            await TokenCryptoService.encryptLegacyCbc(utf8Text);
-        expect(
-          await TokenCryptoService.decryptToken(utf8Legacy),
-          equals(utf8Text),
-        );
+            await TokenCryptoService.decryptToken(staticLegacyVector);
+        expect(decrypted, equals(expectedPlaintext));
       });
 
       test('v1 CBC returns null on tampered or wrong-key payloads', () async {
-        final String legacyCipher =
-            await TokenCryptoService.encryptLegacyCbc(sampleToken);
         final Uint8List bytes = Uint8List.fromList(
-          base64Url.decode(base64Url.normalize(legacyCipher)),
+          base64Url.decode(base64Url.normalize(staticLegacyVector)),
         );
 
-        // Tamper IV
-        final Uint8List badIv = Uint8List.fromList(bytes)..[0] ^= 0xFF;
+        // Tamper ciphertext block
+        final Uint8List badBlock = Uint8List.fromList(bytes)
+          ..[bytes.length - 1] ^= 0xFF;
         expect(
-          await TokenCryptoService.decryptToken(base64Url.encode(badIv)),
+          await TokenCryptoService.decryptToken(base64Url.encode(badBlock)),
           isNull,
         );
 
@@ -371,7 +350,7 @@ void main() {
             utf8.encode('ForeignSecretKey32BytesLong2026!');
         expect(
           await TokenCryptoService.decryptToken(
-            legacyCipher,
+            staticLegacyVector,
             keyBytes: foreignKey,
           ),
           isNull,

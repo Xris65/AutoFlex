@@ -289,7 +289,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Trigger the refresh button
-      final syncButton = find.byTooltip('Synchroniser avec AutoFlex');
+      final syncButton = find.byTooltip('Synchroniser les réservations');
       expect(syncButton, findsOneWidget);
       await tester.tap(syncButton);
       await tester.pumpAndSettle();

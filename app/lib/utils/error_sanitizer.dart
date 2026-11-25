@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 ///
 /// Prevents exposing technical details, raw exception strings, stack traces,
 /// internal JSON payloads, and sensitive server URLs (especially HTTPS endpoints).
-/// Pure Dart / Wasm-compatible (no `dart:io` dependency).
+/// Pure Dart (no `dart:io` dependency).
 class ErrorSanitizer {
   static const String connectionErrorMessage =
       "Impossible de joindre le serveur. Veuillez vérifier votre connexion.";

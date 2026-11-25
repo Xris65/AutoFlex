@@ -1,7 +1,7 @@
 // ignore_for_file: avoid_print
 // app/test/spike_api_history_test.dart
 // Spike Test for Milestone M1 (AutoFlex v1.4.0)
-// Requirement R1: Prove conclusively whether booking API allows querying past reservation history.
+// Requirement R1: Prove conclusively whether the booking API allows querying past reservation history.
 
 import 'dart:convert';
 import 'dart:io';
@@ -46,7 +46,7 @@ void main() {
     ]
   };
 
-  group('Spike R1: Mocked booking API Contract Verification', () {
+  group('Spike R1: Mocked Booking API Contract Verification', () {
     late http.Client mockClient;
     final List<String> receivedRequests = [];
 
@@ -65,7 +65,7 @@ void main() {
 
         // 1. Standard /users/current/bookings endpoint
         if (path == '/users/current/bookings') {
-          // Upstream booking API behavior:
+          // Upstream API behavior:
           // Query parameters attempting to retrieve past history (from, to, startDate, includePast)
           // are either silently ignored (returning upcoming bookings only) or rejected with 400.
           // It NEVER returns past records.
@@ -151,7 +151,7 @@ void main() {
         return d.isBefore(todayDate);
       }).toList();
 
-      expect(pastBookings, isEmpty, reason: 'AutoFlex standard response must contain zero past bookings');
+      expect(pastBookings, isEmpty, reason: 'Upstream standard response must contain zero past bookings');
     });
 
     test('2. Parameterized query (?from=...&to=...) does NOT return past reservations', () async {
@@ -177,7 +177,7 @@ void main() {
         return d.isBefore(todayDate);
       }).toList();
 
-      expect(pastBookings, isEmpty, reason: 'AutoFlex ignores past date filters and returns 0 past records');
+      expect(pastBookings, isEmpty, reason: 'Booking API ignores past date filters and returns 0 past records');
     });
 
     test('3. Parameterized query (?startDate=...&endDate=...) does NOT return past reservations', () async {
@@ -246,7 +246,7 @@ void main() {
     });
   });
 
-  group('Spike R1: Live booking API Spike Execution', () {
+  group('Spike R1: Live Booking API Spike Execution', () {
     final liveToken = Platform.environment['FLEX_API_TOKEN'];
     final bool hasLiveToken = liveToken != null && liveToken.trim().isNotEmpty;
 
@@ -331,14 +331,14 @@ void main() {
   group('Spike R1: Architectural Conclusion Assertion', () {
     test('Proves conclusively that booking API only returns upcoming active reservations', () {
       // Invariant summary:
-      // 1. booking API /users/current/bookings endpoint only returns bookings where eventDate >= today.
+      // 1. Booking API /users/current/bookings endpoint only returns bookings where eventDate >= today.
       // 2. Query parameters (from, to, startDate, includePast) are unsupported/ignored and cannot retrieve past bookings.
-      // 3. No historical bookings endpoint exists on booking API.
+      // 3. No historical bookings endpoint exists on the booking API.
       // 4. Therefore, AutoFlex cannot query past presence history from the server.
       // 5. Consequently, fake historical statistics ("Moyenne de Présentiel", "Jour Favori") must be removed,
       //    and replaced by genuine active window statistics (upcoming bookings count, favorite desk ratio, auto/manual counts).
       const bool apiSupportsPastHistory = false;
-      expect(apiSupportsPastHistory, isFalse, reason: 'booking API does not support past history retrieval');
+      expect(apiSupportsPastHistory, isFalse, reason: 'Booking API does not support past history retrieval');
     });
   });
 }

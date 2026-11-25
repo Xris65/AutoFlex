@@ -16,7 +16,18 @@ Future<void> showUpdateAvailableDialog(
   await showDialog<void>(
     context: context,
     builder: (BuildContext dialogContext) => AlertDialog(
-      title: const Text('Mise à jour disponible 🎉'),
+      title: Row(
+        children: <Widget>[
+          Icon(
+            Icons.celebration_rounded,
+            color: Theme.of(dialogContext).colorScheme.primary,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Mise à jour disponible'),
+          ),
+        ],
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -68,7 +79,7 @@ Future<void> showUpdateAvailableDialog(
         ElevatedButton(
           onPressed: () {
             Navigator.pop(dialogContext);
-            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+            if (defaultTargetPlatform == TargetPlatform.windows) {
               final String? target = info.zipUrl ?? info.htmlUrl;
               if (target != null) {
                 final Uri? uri = Uri.tryParse(target);
@@ -78,8 +89,7 @@ Future<void> showUpdateAvailableDialog(
                   );
                 }
               }
-            } else if (!kIsWeb &&
-                defaultTargetPlatform == TargetPlatform.android) {
+            } else if (defaultTargetPlatform == TargetPlatform.android) {
               if (info.apkUrl != null) {
                 if (!context.mounted) return;
                 unawaited(

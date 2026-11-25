@@ -137,7 +137,7 @@ void main() {
 
       // Verify bottom sheet modal opened
       expect(find.text("J'ai compris"), findsOneWidget);
-      expect(find.textContaining("issues de AutoFlex"), findsOneWidget);
+      expect(find.textContaining("issues du serveur de réservation"), findsOneWidget);
 
       // Dismiss modal
       await tester.tap(find.text("J'ai compris"));

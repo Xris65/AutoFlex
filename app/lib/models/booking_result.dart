@@ -103,7 +103,7 @@ class BookingResult {
         return 'Votre profil n\'a pas les droits pour réserver pour un tiers.';
       case BookingStatus.serverError:
       case BookingStatus.networkError:
-        return message.isNotEmpty ? message : 'Erreur de connexion aux serveurs AutoFlex.';
+        return message.isNotEmpty ? message : 'Erreur de connexion au serveur de réservation.';
     }
   }
 

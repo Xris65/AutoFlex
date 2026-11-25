@@ -33,6 +33,7 @@ class CalendarTab extends StatelessWidget {
   final Map<String, String> bookedElsewhereMap;
   final Map<String, String> delegatedBookingsMap;
   final Map<String, String> occupiedByOthers;
+  final Map<String, int> favoriteCountsByDate;
 
   const CalendarTab({
     super.key,
@@ -62,6 +63,7 @@ class CalendarTab extends StatelessWidget {
     required this.bookedElsewhereMap,
     required this.delegatedBookingsMap,
     required this.occupiedByOthers,
+    this.favoriteCountsByDate = const <String, int>{},
   });
 
   Widget _wrapWithPtr(Widget child) {
@@ -94,6 +96,7 @@ class CalendarTab extends StatelessWidget {
     DateTime day, {
     bool isToday = false,
     bool isOutside = false,
+    bool isSelected = false,
   }) {
     final String dateStr = DateHelpers.formatIsoDate(day);
     final bool isBooked = bookedDates.contains(dateStr) && showAllReservations;
@@ -180,8 +183,15 @@ class CalendarTab extends StatelessWidget {
         : null;
     if (holidayName != null) {
       cellTooltip = cellTooltip != null
-          ? '$cellTooltip • 🎉 Jour férié : $holidayName'
-          : '🎉 Jour férié : $holidayName';
+          ? '$cellTooltip • Jour férié : $holidayName'
+          : 'Jour férié : $holidayName';
+    }
+
+    final int favCount = favoriteCountsByDate[dateStr] ?? 0;
+    if (favCount > 0) {
+      final String favLabel =
+          '$favCount collègue${favCount > 1 ? 's' : ''} favori${favCount > 1 ? 's' : ''}';
+      cellTooltip = cellTooltip != null ? '$cellTooltip • $favLabel' : favLabel;
     }
 
     final Widget cell = Stack(
@@ -192,11 +202,16 @@ class CalendarTab extends StatelessWidget {
           decoration: BoxDecoration(
             color: bgColor,
             shape: BoxShape.circle,
-            border: isOccupiedByOthers
-                ? Border.all(color: Colors.grey.shade400, width: 1)
-                : (holidayName != null && bgColor == null
-                    ? Border.all(color: Colors.amber.shade600, width: 1.2)
-                    : null),
+            border: isSelected
+                ? Border.all(
+                    color: Theme.of(context).colorScheme.primary,
+                    width: 2.2,
+                  )
+                : (isOccupiedByOthers
+                    ? Border.all(color: Colors.grey.shade400, width: 1)
+                    : (holidayName != null && bgColor == null
+                        ? Border.all(color: Colors.amber.shade600, width: 1.2)
+                        : null)),
           ),
           alignment: Alignment.center,
           child: Text(
@@ -211,6 +226,50 @@ class CalendarTab extends StatelessWidget {
             ),
           ),
         ),
+        if (favCount > 0)
+          Positioned(
+            key: ValueKey<String>('calendar_fav_badge_$dateStr'),
+            top: 1,
+            left: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.amber.shade900.withValues(alpha: 0.9)
+                    : Colors.amber.shade100,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.amber.shade400
+                      : Colors.amber.shade700,
+                  width: 0.6,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.star_rounded,
+                    size: 9.5,
+                    color:
+                        isDark ? Colors.amber.shade200 : Colors.amber.shade800,
+                  ),
+                  const SizedBox(width: 1),
+                  Text(
+                    '$favCount',
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      height: 1.05,
+                      fontWeight: FontWeight.bold,
+                      color: isDark
+                          ? Colors.amber.shade100
+                          : Colors.amber.shade900,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (holidayName != null)
           Positioned(
             top: 4,
@@ -305,11 +364,14 @@ class CalendarTab extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[
-                            const Text(
-                              'Mon Calendrier',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                            const Expanded(
+                              child: Text(
+                                'Mon Calendrier',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             Row(
@@ -331,7 +393,7 @@ class CalendarTab extends StatelessWidget {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.sync),
-                                  tooltip: 'Synchroniser avec AutoFlex',
+                                  tooltip: 'Synchroniser les réservations',
                                   onPressed: onManualSync,
                                 ),
                               ],
@@ -411,6 +473,8 @@ class CalendarTab extends StatelessWidget {
                               ),
                             ),
                             onPageChanged: onPageChanged,
+                            selectedDayPredicate: (DateTime day) =>
+                                DateHelpers.isSameDay(day, focusedDay),
                             onDaySelected:
                                 (DateTime selectedDay, DateTime _) {
                               onDateTap(selectedDay);
@@ -422,6 +486,12 @@ class CalendarTab extends StatelessWidget {
                                 DateTime _,
                               ) =>
                                   _buildDayCell(ctx, day),
+                              selectedBuilder: (
+                                BuildContext ctx,
+                                DateTime day,
+                                DateTime _,
+                              ) =>
+                                  _buildDayCell(ctx, day, isSelected: true),
                               todayBuilder: (
                                 BuildContext ctx,
                                 DateTime day,

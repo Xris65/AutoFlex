@@ -3,8 +3,8 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 /// Cryptographic service providing authenticated AES-256-GCM (v2) encryption
-/// with HKDF-SHA256 key derivation, plus legacy AES-256-CBC (v1) compatibility
-/// for pairing tokens, profile bundles, and Cloudflare Worker auth payloads.
+/// with HKDF-SHA256 key derivation, plus legacy AES-256-CBC (v1) decryption
+/// compatibility for `.autoflex` profile bundles and tokens.
 class TokenCryptoService {
   /// 32-byte (256-bit) shared symmetric key constant.
   static const String _defaultKeyString = 'AutoFlexSecretKey2026AES256Key!!';
@@ -49,24 +49,6 @@ class TokenCryptoService {
     );
     final Uint8List combined = secretBox.concatenation(nonce: true, mac: true);
     return 'v2_${base64Url.encode(combined).replaceAll('=', '')}';
-  }
-
-  /// Encrypts [plainText] using legacy AES-256-CBC (PKCS7 padding, raw 32-byte key)
-  /// with a random 16-byte IV, structured as `[ IV (16B) | CipherText ]` in
-  /// unpadded URL-safe Base64.
-  ///
-  /// Used by `FlexApiService.login()` for the Cloudflare PKCE Worker.
-  static Future<String> encryptLegacyCbc(
-    String plainText, {
-    List<int>? keyBytes,
-  }) async {
-    final List<int> activeKey = keyBytes ?? _defaultKeyBytes;
-    final SecretBox secretBox = await _aesCbc.encrypt(
-      utf8.encode(plainText),
-      secretKey: SecretKey(activeKey),
-    );
-    final Uint8List combined = secretBox.concatenation(nonce: true, mac: false);
-    return base64Url.encode(combined).replaceAll('=', '');
   }
 
   /// Decrypts a `v2_` (AES-256-GCM) or legacy `v1` (AES-256-CBC) URL-safe
