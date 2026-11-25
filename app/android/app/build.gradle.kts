@@ -24,6 +24,16 @@ android {
         manifestPlaceholders["appName"] = "AutoFlex"
     }
 
+    val isSplitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean() == true
+    if (isSplitPerAbi) {
+        splits {
+            abi {
+                isEnable = true
+                isUniversalApk = true
+            }
+        }
+    }
+
     val envKeystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
 
     signingConfigs {
