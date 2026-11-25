@@ -505,9 +505,9 @@ void main() {
       });
 
       SharedPreferences.setMockInitialValues({});
-      final api = FlexApiService();
 
       final success = await http.runWithClient(() async {
+        final api = FlexApiService();
         return await api.cancelReservation(
           mockDate,
           mockToken,
@@ -537,8 +537,8 @@ void main() {
         return http.Response('', 404);
       });
 
-      final api = FlexApiService();
       final success = await http.runWithClient(() async {
+        final api = FlexApiService();
         return await api.cancelReservation(mockDate, mockToken, mockWorkspaceId);
       }, () => client);
 
