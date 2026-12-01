@@ -2,6 +2,12 @@
 
 Toutes les modifications notables de ce projet seront documentées dans ce fichier.
 
+## [2.0.1] - 2026-12-01
+
+### Changements
+- **Identité AutoFlex** : renommage complet de l'application (`AutoFlex`, `com.autoflex.app`), des écrans, des notifications, de l'icône adaptative, des sauvegardes chiffrées `.autoflex` et des builds Android/Windows.
+- **Publication & CI/CD** : génération des APKs multi-ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`) et de l'archive portable Windows pour **AutoFlex v2.0.1**.
+
 ## [2.0.0] - 2026-11-25
 
 ### Nouveautés
